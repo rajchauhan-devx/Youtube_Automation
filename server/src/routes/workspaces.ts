@@ -15,6 +15,7 @@ import { mediaImportRouter } from './media-import.js';
 import { presenterRouter } from './presenter.js';
 import { editingRouter } from './editing.js';
 
+import { moviesRouter } from './movies.js';
 import { flowRouter } from './flow.js';
 import { flowMusicRouter } from './flow-music.js';
 import { supervisorRouter } from './supervisor.js';
@@ -37,6 +38,7 @@ workspacesRouter.use('/recovery', recoveryRouter);
 workspacesRouter.use('/scripts', scriptsRouter);
 workspacesRouter.use('/generate', generateRouter);
 workspacesRouter.use('/media-import', mediaImportRouter);
+workspacesRouter.use('/movies', moviesRouter);
 workspacesRouter.use('/flow', flowRouter);
 workspacesRouter.use('/flow-music', flowMusicRouter);
 workspacesRouter.use('/render', renderRouter);

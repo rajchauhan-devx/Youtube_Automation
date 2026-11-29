@@ -311,6 +311,18 @@ export async function runLiveGeneration(input: LiveRunInput): Promise<{ filePath
     input.onStage('Configuring video settings (aspect, model, duration)', 25);
     input.signal.throwIfAborted();
     try {
+      const changelog = page.locator('.cdk-overlay-pane:visible').filter({hasText:'View all changelogs'}).last();
+      for (let slide = 0; slide < 12 && await changelog.isVisible(); slide++) {
+        const done = changelog.getByText('Get started', {exact:true});
+        if (await done.isVisible() && await done.isEnabled() && !(await done.locator('xpath=ancestor-or-self::button[1]').isDisabled().catch(() => false))) {
+          await done.click({timeout:2000}).catch(() => {});
+          if (!await changelog.isVisible()) break;
+        }
+        const next = changelog.locator('button').filter({hasText:/arrow_forward|arrow_right|→/}).last();
+        if (!await next.isVisible()) break;
+        await next.click();
+        await page.waitForTimeout(300);
+      }
       // Toggle off Google Flow's Agent mode if active, so the standard video settings trigger is available
       const agentChip = page.locator('.agent-mode-chip, button:has-text("Agent")').first();
       if (await agentChip.count()) {

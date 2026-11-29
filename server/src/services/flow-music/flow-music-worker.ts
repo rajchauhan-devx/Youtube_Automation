@@ -76,7 +76,8 @@ function isValidCapturedAudioBuffer(buf: Buffer): boolean {
  */
 export async function startFlowMusicGeneration(
   scriptId: string,
-  settings: FlowMusicSettings
+  settings: FlowMusicSettings,
+  options: {requireFlow?: boolean} = {},
 ): Promise<FlowMusicJob> {
   const jobId = `fm_${Date.now()}_${randomUUID().slice(0, 6)}`;
   const job: FlowMusicJob = {
@@ -365,6 +366,10 @@ export async function startFlowMusicGeneration(
     }
 
     if ((job.state as string) === 'cancelled') return;
+
+    if (options.requireFlow && (!generatedWithPlaywright || !fs.existsSync(outputFile))) {
+      throw Error('Google Flow Music did not return a track. Check its login and generation status before retrying.');
+    }
 
     // Step 2: Local ACE-Step 1.5 singing-song engine (ComfyUI) if Flow Music web was not captured
     if (!generatedWithPlaywright || !fs.existsSync(outputFile)) {

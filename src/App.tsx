@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { createWorkspaceFetch, DEFAULT_ACCOUNT, WorkspaceApiContext } from './services/workspaceApi';
 import type { Section, Tab, Channel, Script, PipelineStep, GeneratedAudio } from './data';
+import { MoviesTab } from './components/movies/MoviesTab';
 import { PlaceholderPage } from './components/PlaceholderPage';
 import { ProfilePage } from './components/profile/ProfilePage';
 import { YouTubeStudioDashboard } from './components/dashboard/YouTubeStudioDashboard';
@@ -81,6 +82,7 @@ const SIDEBAR_GROUPS: SidebarGroup[] = [
     items: [
       { id: 'shorts', label: 'Shorts', icon: Zap, badge: '9:16' },
       { id: 'long', label: 'Long Video', icon: Clapperboard, badge: '16:9' },
+      { id: 'movies', label: 'Movies', icon: Film },
       { id: 'mixed', label: 'Mixed Media', icon: Layers },
     ],
   },
@@ -160,7 +162,7 @@ function saveUiState(state: PersistedUiState) {
   }
 }
 
-type SidebarId = Section | 'dashboard' | 'queue' | 'library' | 'settings' | 'profile' | 'templates' | 'flow-music';
+type SidebarId = Section | 'dashboard' | 'queue' | 'library' | 'settings' | 'profile' | 'templates' | 'flow-music' | 'movies';
 
 function isMainSectionSidebar(id: SidebarId): boolean {
   return id === 'shorts' || id === 'long' || id === 'mixed';
@@ -175,7 +177,7 @@ export default function App() {
   const restoredUi = loadAccountUiState(initialAccountId) ?? initialUi;
   const initialTab: Tab = (restoredUi?.tab && (VALID_TABS as readonly string[]).includes(restoredUi.tab)) ? restoredUi.tab : 'scripts';
   const initialSection: Section = (restoredUi?.section && (VALID_SECTIONS as readonly string[]).includes(restoredUi.section)) ? restoredUi.section : 'shorts';
-  const initialSidebar: SidebarId = (restoredUi?.section && ['shorts', 'long', 'mixed', 'dashboard', 'queue', 'library', 'settings', 'profile', 'templates', 'flow-music'].includes(restoredUi.section)) ? (restoredUi.section as SidebarId) : initialSection;
+  const initialSidebar: SidebarId = (restoredUi?.section && ['shorts', 'long', 'mixed', 'dashboard', 'queue', 'library', 'settings', 'profile', 'templates', 'flow-music', 'movies'].includes(restoredUi.section)) ? (restoredUi.section as SidebarId) : initialSection;
   const [activeChannel, setActiveChannel] = useState<Channel>({ ...DEFAULT_ACCOUNT, id: initialAccountId });
   const [accounts, setAccounts] = useState<Channel[]>([DEFAULT_ACCOUNT]);
   const [channelSwitcherOpen, setChannelSwitcherOpen] = useState(false);
@@ -2430,6 +2432,8 @@ export default function App() {
               />
             ) : sidebar === 'profile' ? (
               <ProfilePage accounts={accounts} onAccountsChange={setAccounts} onSelectAccount={switchChannel} onOpenDashboard={() => setSidebar('dashboard')} />
+            ) : sidebar === 'movies' ? (
+              <MoviesTab key={activeChannel.id} accountId={activeChannel.id} accountName={activeChannel.name} />
             ) : sidebar === 'flow-music' ? (
               <ProfilePage accounts={accounts} onAccountsChange={setAccounts} onSelectAccount={switchChannel} onOpenDashboard={() => setSidebar('dashboard')} initialTab="flow-music" />
             ) : sidebar === 'templates' ? (

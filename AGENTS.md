@@ -6,3 +6,7 @@ A request like “Ancient Dharma, script ‘Why Yudhishthira chose Nakula’. St
 
 For a saved Long Video script, use the app's Long Video workspace and landscape production workflow. Verify the opening and title promise, chapter progression, chapter-to-chapter continuity, narration, and payoff on the exported cut. Prepare and inspect the separate 16:9 thumbnail in YouTube Export. An authorized YouTube upload must include checking that the thumbnail was applied. Return the local MP4 and thumbnail preview for a draft request.
 
+
+## Directing a movie in Antigravity
+
+When asked to develop or produce a movie, open the channel's **Movies** tab and follow its Antigravity production instructions. Read docs/MOVIES-ANTIGRAVITY.md for the production and resume controls. Save creative decisions in the movie project during discussion. On the user's go-ahead, supervise native Google Flow performances, Flow Music, editing, scene reviews, and the verified local MP4. Resume from saved takes and jobs. Publishing requires a separate instruction.

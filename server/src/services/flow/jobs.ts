@@ -81,6 +81,8 @@ const COSTS: Record<FlowModel, (duration: number) => number> = {
   'omni-flash': (duration) => (duration >= 8 ? 30 : 15),
 };
 
+export function estimateFlowCost(model: FlowModel, duration: number) { return COSTS[model](duration); }
+
 function validCombo(model: FlowModel, duration: number): string | null {
   if (model === 'veo-3.1-lite' && duration !== 8) return 'Veo 3.1 Lite is 8s-only on the Pro plan.';
   if (model === 'omni-flash' && (duration < 4 || duration > 10)) return 'Omni Flash supports 4-10s.';
@@ -291,13 +293,15 @@ export function isFlowVoiceEngine(scriptDoc?: any, spec?: FlowJobSpec): boolean 
   return resolveTtsProvider('default') === 'flow';
 }
 
-export async function startFlowJob(spec: FlowJobSpec): Promise<FlowJob> {
+interface FlowProductionOptions { episodeBudget?: number; nativePerformance?: boolean }
+
+export async function startFlowJob(spec: FlowJobSpec, options: FlowProductionOptions = {}): Promise<FlowJob> {
   restoreJobs();
   if (starting) throw new Error('A Flow job is starting.');
   starting = true;
-  try { return await submitFlowJob(spec); } finally { starting = false; }
+  try { return await submitFlowJob(spec, options); } finally { starting = false; }
 }
-async function submitFlowJob(spec: FlowJobSpec): Promise<FlowJob> {
+async function submitFlowJob(spec: FlowJobSpec, options: FlowProductionOptions): Promise<FlowJob> {
   const active = [...jobs.values()].some((job) => job.state === 'queued' || job.state === 'running');
   if (active) throw new Error('A Flow job is already running. Wait or cancel it first (one profile = one writer).');
   let prompt = (spec.prompt || '').trim();
@@ -327,7 +331,7 @@ async function submitFlowJob(spec: FlowJobSpec): Promise<FlowJob> {
       }
     }
   }
-  prompt = cleanFlowPrompt(prompt, { stripLipSync: !isConvFlow });
+  prompt = cleanFlowPrompt(prompt, { stripLipSync: !(isConvFlow || options.nativePerformance) });
   if (!isConvFlow && scriptDoc && prompt && !/no speaking|no talking|without speech|silent visual/i.test(prompt)) {
     prompt = `${prompt.replace(/[.!?]+$/, '')}. Silent visual scene only, composed expressions with no speaking or mouth movement.`;
   }
@@ -343,7 +347,7 @@ async function submitFlowJob(spec: FlowJobSpec): Promise<FlowJob> {
   const comboError = validCombo(model, duration);
   if (comboError) throw new Error(comboError);
   const dryRun = spec.dryRun !== false; // default safe: prepare only, 0 credits
-  const cost = dryRun ? 0 : COSTS[model](duration);
+  const cost = dryRun ? 0 : estimateFlowCost(model, duration);
   if (spec.referenceImagePath && !fs.existsSync(spec.referenceImagePath)) throw new Error('Requested scene reference is missing.');
   const resolvedRef = spec.referenceImagePath && fs.existsSync(spec.referenceImagePath)
     ? spec.referenceImagePath
@@ -383,7 +387,7 @@ async function submitFlowJob(spec: FlowJobSpec): Promise<FlowJob> {
   if (!status.profileReady) {
     throw new Error('No Flow login in this profile yet. GET /api/flow/login-hint, sign in once (headed), then retry.');
   }
-  const budget = status.creditBudgetPerEpisode;
+  const budget = options.episodeBudget ?? status.creditBudgetPerEpisode;
   const history = flowJobsFor(spec.scriptId);
   if (history.some(job=>job.idempotencyKey===idempotencyKey && job.progress>=45 && job.state!=='done')) throw new Error('This take may already have been submitted. Reconcile its provider outcome before buying another.');
   const committed = history.filter(job=>!job.dryRun && (job.progress>=45 || job.state==='done')).reduce((sum,job)=>sum+job.cost,0);
