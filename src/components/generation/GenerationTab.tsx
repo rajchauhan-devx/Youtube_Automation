@@ -1229,7 +1229,7 @@ function AudioGenerationContent({
             voice: selectedVoice,
             rate: formattedRate,
             pitch: formattedPitch,
-            conversational: Boolean(script.conversational),
+            conversational: script.conversational,
           }),
         });
         if (!ok) throw new Error(data?.error || 'Could not start narration');

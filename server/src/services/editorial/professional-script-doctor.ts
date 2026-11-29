@@ -95,9 +95,9 @@ export async function auditScriptRetention(options: {
     channel === 'against-the-odds'
       ? `CHANNEL AUDIT RULES: Against the Odds (True Survival / Disaster Documentary)
 - GATE 1 (Hook): Must open immediately at the documented physical predicament. No generic greetings, no early childhood backstory. First 2 scenes must establish the danger and limiting option.
-- GATE 2 (Curiosity Chain): Trace cause-and-effect: Danger -> failed options -> escalating constraints -> breakthrough. Flag any 'dead zone' (>45s of static background without new action/obstacle).
-- GATE 3 (Diction & Cadence): Strictly fact-grounded English, clinical present-tense, verifiable telemetry. ZERO fabricated survivor quotes or melodrama. Sentences must be 8-14 words, punchy and breath-friendly.
-- GATE 4 (Climax & Outro): Climax must land near 85-90% runtime. No 'In conclusion' triggers. Close with 1 case-specific question about a documented turning point or decision.`
+- GATE 2 (Curiosity Chain): Connect the documented danger, constraints, attempts, decisive action or assistance, and consequence. Flag repetition or background that delays the next meaningful action at this episode's pace. Distinguish what people knew at the time from hindsight. Treat unsupported precise claims as items for verification.
+- GATE 3 (Diction & Cadence): Use clear spoken English, varied breath-friendly sentence lengths, and intelligible names, dates and units. Preserve the distinction between known, estimated and disputed details. Flag invented dialogue, thoughts or melodrama.
+- GATE 4 (Climax & Outro): Deliver the documented outcome and explain the decisive contribution before the closing invitation. Let the actual chronology determine the payoff timing. Use a case-specific closing question when the template calls for one.`
       : channel === 'ancient-dharma'
       ? `CHANNEL AUDIT RULES: Ancient Dharma (Sanatana Dharma Sacred Epic Lore)
 - GATE 1 (Hook): Must open immediately with a high-stakes sacred dilemma, divine vow (Pratigya), or cosmic paradox. First 2 scenes must create intense devotion and curiosity.

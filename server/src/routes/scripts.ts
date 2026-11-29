@@ -1,4 +1,6 @@
-import { AutoPilotSettingsSchema } from '../services/autopilot-settings.js';
+import { AutoPilotSettingsSchema, autoPilotSettingsForNewRun, isAncientDharmaShorts } from '../services/autopilot-settings.js';
+import { getAccount } from '../services/accounts.js';
+import { RAMAYANA_NISHANI_ID, RAMAYANA_NISHANI_NAME, RAMAYANA_NISHANI_PILOT, RAMAYANA_NISHANI_TEMPLATE } from '../services/ramayana-nishani.js';
 import { generatedDir, currentWorkspace } from '../services/workspace.js';
 import { Router } from 'express';
 import fs from 'fs';
@@ -41,6 +43,23 @@ interface ScriptData {
 }
 
 scriptsRouter.get('/', (_req, res) => {
+  const scope = currentWorkspace();
+  if (isAncientDharmaShorts(scope.profile, getAccount(scope.accountId)) && !store.getById('template_migrations', RAMAYANA_NISHANI_ID)) {
+    if (!store.getById('scripts', RAMAYANA_NISHANI_ID)) {
+      const script = { id: RAMAYANA_NISHANI_ID, section: scope.profile, accountId: scope.accountId, name: RAMAYANA_NISHANI_NAME,
+        topicName: RAMAYANA_NISHANI_PILOT, duration: 35, status: 'draft', locked: false, pipeline: [], lastUsed: '',
+        model: 'gemini-3.6-flash', videoImportsEnabled: false, enableSubtitles: true,
+        prompts: [{ id: 'matched-opening', name: 'Paired close-up', content: RAMAYANA_NISHANI_TEMPLATE }],
+        howItWorks: 'Two matched close-ups open each Short. The story explains what the object meant and why it changed hands.' };
+      const settings = autoPilotSettingsForNewRun(script, true);
+      settings.captions = 'plain';
+      settings.graphics.enabled = false;
+      settings.editing.settings.captionStyle = 'boxed';
+      settings.editing.settings.captionWords = 4;
+      store.add('scripts', { ...script, autoPilotSettings: settings });
+    }
+    store.add('template_migrations', { id: RAMAYANA_NISHANI_ID });
+  }
   if (currentWorkspace().profile === 'shorts' && !store.getById('template_migrations', 'shorts-media-v4')) {
     const builtIn = store.getById<ScriptData>('scripts', 'shorts_images_videos');
     if (builtIn?.prompts.some(prompt => {

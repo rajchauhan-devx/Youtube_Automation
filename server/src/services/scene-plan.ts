@@ -35,7 +35,7 @@ export interface ScenePlan {
   motionMetadata?: any[];
 }
 export interface SceneTiming { sceneId: string; startSample: number; endSample: number }
-export interface NarrationSync { version: 1; timingMode?: 'narration'; planHash: string; sampleRate: number; totalSamples: number; scenes: SceneTiming[] }
+export interface NarrationSync { sceneWordStarts?: Record<string,(number|null)[]>; version: 1; timingMode?: 'narration'; planHash: string; sampleRate: number; totalSamples: number; scenes: SceneTiming[] }
 export const spokenText = (plan: ScenePlan) => plan.scenes.map(scene => scene.narration).join('\n\n');
 export const normalizeNarration = (text: string) => text.normalize('NFC').replace(/\s+/g, ' ').trim();
 

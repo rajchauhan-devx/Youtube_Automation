@@ -1,0 +1,104 @@
+{
+  "accountId": "default",
+  "templateId": "shorts_images_videos",
+  "runId": "nakula-choice",
+  "voiceMode": "solo",
+  "voice": {
+    "provider": "google",
+    "speed": 1
+  },
+  "duration": 66,
+  "narration": "युधिष्ठिर के सामने चार भाई पड़े थे। यक्ष ने कहा, इनमें से किसी एक को वापस माँग लो।\nज़रा उस चुनाव को देखिए। एक ओर भीम थे। जिस दिन लड़ाई होती, उनकी ताकत पूरे परिवार की ढाल बनती।\nदूसरी ओर अर्जुन थे। उनके हाथ में गांडीव होता, तो बड़े से बड़ा योद्धा भी सामने आने से पहले सोचता।\nऔर इस समय पांडव वन में थे। आगे क्या होने वाला था, इसका भरोसा किसी को नहीं था।\nफिर भी युधिष्ठिर ने जिस भाई का नाम लिया, वो थे नकुल। यक्ष ने भी पूछा, भीम और अर्जुन को छोड़कर नकुल क्यों?\nयुधिष्ठिर का जवाब समझने के लिए उस परिवार को दो माताओं की नज़र से देखिए।\nएक थीं कुंती। उनका एक बेटा अब भी जीवित था। वो बेटा खुद युधिष्ठिर था।\nदूसरी थीं माद्री। उनके दोनों बेटे, नकुल और सहदेव, इसी सरोवर के किनारे पड़े थे।\nअगर युधिष्ठिर भीम या अर्जुन को माँगते, तो कुंती का एक और बेटा लौटता। माद्री का कोई भी नहीं।\nयुधिष्ठिर ने दोनों माताओं के लिए एक ही न्याय चुना। और यक्ष ने प्रसन्न होकर उनके चारों भाई लौटा दिए।",
+  "scenePlan": {
+    "version": 1,
+    "title": "युधिष्ठिर ने नकुल को क्यों चुना?",
+    "thumbnailPrompt": "Vertical 9:16 live-action ancient Indian epic film still, physically plausible locations, natural light and weathered cotton. No overlay, text, counter, typography or collage. Yudhishthira has a short dark beard, tied hair, sand-colored dhoti and narrow ochre shoulder sash. Nakula wears green. Ground-level wide lake shore. Four fully clothed grown princes rest unconscious in a row, a fifth kneels, mossy ledge. Wind parts the reeds so the choice is immediately clear.",
+    "scenes": [
+      {
+        "id": "shot1",
+        "chapter": "Story",
+        "role": "story",
+        "mediaType": "video",
+        "narration": "युधिष्ठिर के सामने चार भाई पड़े थे। यक्ष ने कहा, इनमें से किसी एक को वापस माँग लो।",
+        "imagePrompt": "Vertical 9:16 live-action ancient Indian epic film still, physically plausible locations, natural light and weathered cotton. No overlay, text, counter, typography or collage. Yudhishthira has a short dark beard, tied hair, sand-colored dhoti and narrow ochre shoulder sash. Nakula wears green. Ground-level wide lake shore. Four fully clothed grown princes rest unconscious in a row, a fifth kneels, mossy ledge. Wind parts the reeds so the choice is immediately clear.",
+        "videoPrompt": "Ground-level wide lake shore. Four fully clothed grown princes rest unconscious in a row, a fifth kneels, mossy ledge. Wind parts the reeds so the choice is immediately clear. Preserve cast, identity and natural texture from reference. Single continuous live-action shot. No text or numbers. No spoken dialogue."
+      },
+      {
+        "id": "shot2",
+        "chapter": "Story",
+        "role": "story",
+        "mediaType": "image",
+        "narration": "ज़रा उस चुनाव को देखिए। एक ओर भीम थे। जिस दिन लड़ाई होती, उनकी ताकत पूरे परिवार की ढाल बनती।",
+        "imagePrompt": "Vertical 9:16 live-action ancient Indian epic film still, physically plausible locations, natural light and weathered cotton. No overlay, text, counter, typography or collage. Yudhishthira has a short dark beard, tied hair, sand-colored dhoti and narrow ochre shoulder sash. Nakula wears green. Overhead detail of Bhima’s strong fingers by his heavy mace, slack against a damp leaf. A bead of water rolls from the wood."
+      },
+      {
+        "id": "shot3",
+        "chapter": "Story",
+        "role": "story",
+        "mediaType": "video",
+        "narration": "दूसरी ओर अर्जुन थे। उनके हाथ में गांडीव होता, तो बड़े से बड़ा योद्धा भी सामने आने से पहले सोचता।",
+        "imagePrompt": "Vertical 9:16 live-action ancient Indian epic film still, physically plausible locations, natural light and weathered cotton. No overlay, text, counter, typography or collage. Yudhishthira has a short dark beard, tied hair, sand-colored dhoti and narrow ochre shoulder sash. Nakula wears green. Arjuna lying fully clothed beside an unstrung wooden bow and quiver, his open palm just shy of the grip. Rack focus from bow to hand.",
+        "videoPrompt": "Arjuna lying fully clothed beside an unstrung wooden bow and quiver, his open palm just shy of the grip. Rack focus from bow to hand. Preserve cast, identity and natural texture from reference. Single continuous live-action shot. No text or numbers. No spoken dialogue."
+      },
+      {
+        "id": "shot4",
+        "chapter": "Story",
+        "role": "story",
+        "mediaType": "image",
+        "narration": "और इस समय पांडव वन में थे। आगे क्या होने वाला था, इसका भरोसा किसी को नहीं था।",
+        "imagePrompt": "Vertical 9:16 live-action ancient Indian epic film still, physically plausible locations, natural light and weathered cotton. No overlay, text, counter, typography or collage. Yudhishthira has a short dark beard, tied hair, sand-colored dhoti and narrow ochre shoulder sash. Nakula wears green. Wide from the bank, worn travel packs, four still bodies, massive trees, small kneeling prince. Quiet late afternoon."
+      },
+      {
+        "id": "shot5",
+        "chapter": "Story",
+        "role": "story",
+        "mediaType": "video",
+        "narration": "फिर भी युधिष्ठिर ने जिस भाई का नाम लिया, वो थे नकुल। यक्ष ने भी पूछा, भीम और अर्जुन को छोड़कर नकुल क्यों?",
+        "imagePrompt": "Vertical 9:16 live-action ancient Indian epic film still, physically plausible locations, natural light and weathered cotton. No overlay, text, counter, typography or collage. Yudhishthira has a short dark beard, tied hair, sand-colored dhoti and narrow ochre shoulder sash. Nakula wears green. The eldest prince turns away from the mace and bow toward Nakula in forest-green cloth. One continuous restrained head turn and rack focus onto the younger man.",
+        "videoPrompt": "The eldest prince turns away from the mace and bow toward Nakula in forest-green cloth. One continuous restrained head turn and rack focus onto the younger man. Preserve cast, identity and natural texture from reference. Single continuous live-action shot. No text or numbers. No spoken dialogue."
+      },
+      {
+        "id": "shot6",
+        "chapter": "Story",
+        "role": "story",
+        "mediaType": "image",
+        "narration": "युधिष्ठिर का जवाब समझने के लिए उस परिवार को दो माताओं की नज़र से देखिए।",
+        "imagePrompt": "Vertical 9:16 live-action ancient Indian epic film still, physically plausible locations, natural light and weathered cotton. No overlay, text, counter, typography or collage. Yudhishthira has a short dark beard, tied hair, sand-colored dhoti and narrow ochre shoulder sash. Nakula wears green. Two separate oil lamps as a storyteller’s visual analogy in an ancient home. Woven cotton and weathered brass, unlettered."
+      },
+      {
+        "id": "shot7",
+        "chapter": "Story",
+        "role": "story",
+        "mediaType": "video",
+        "narration": "एक थीं कुंती। उनका एक बेटा अब भी जीवित था। वो बेटा खुद युधिष्ठिर था।",
+        "imagePrompt": "Vertical 9:16 live-action ancient Indian epic film still, physically plausible locations, natural light and weathered cotton. No overlay, text, counter, typography or collage. Yudhishthira has a short dark beard, tied hair, sand-colored dhoti and narrow ochre shoulder sash. Nakula wears green. An intimate film memory, Kunti beside young Yudhishthira in ochre in a shaded courtyard. She gently rests her hand on his shoulder.",
+        "videoPrompt": "An intimate film memory, Kunti beside young Yudhishthira in ochre in a shaded courtyard. She gently rests her hand on his shoulder. Preserve cast, identity and natural texture from reference. Single continuous live-action shot. No text or numbers. No spoken dialogue."
+      },
+      {
+        "id": "shot8",
+        "chapter": "Story",
+        "role": "story",
+        "mediaType": "image",
+        "narration": "दूसरी थीं माद्री। उनके दोनों बेटे, नकुल और सहदेव, इसी सरोवर के किनारे पड़े थे।",
+        "imagePrompt": "Vertical 9:16 live-action ancient Indian epic film still, physically plausible locations, natural light and weathered cotton. No overlay, text, counter, typography or collage. Yudhishthira has a short dark beard, tied hair, sand-colored dhoti and narrow ochre shoulder sash. Nakula wears green. A separate memory, Madri crouches at eye level beside two young sons, green and clay wraps. Grounded ordinary family affection."
+      },
+      {
+        "id": "shot9",
+        "chapter": "Story",
+        "role": "story",
+        "mediaType": "video",
+        "narration": "अगर युधिष्ठिर भीम या अर्जुन को माँगते, तो कुंती का एक और बेटा लौटता। माद्री का कोई भी नहीं।",
+        "imagePrompt": "Vertical 9:16 live-action ancient Indian epic film still, physically plausible locations, natural light and weathered cotton. No overlay, text, counter, typography or collage. Yudhishthira has a short dark beard, tied hair, sand-colored dhoti and narrow ochre shoulder sash. Nakula wears green. Back at the lake. The seated eldest looks across the water at the two young men in green and clay. Slow turn into profile.",
+        "videoPrompt": "Back at the lake. The seated eldest looks across the water at the two young men in green and clay. Slow turn into profile. Preserve cast, identity and natural texture from reference. Single continuous live-action shot. No text or numbers. No spoken dialogue."
+      },
+      {
+        "id": "shot10",
+        "chapter": "Story",
+        "role": "story",
+        "mediaType": "image",
+        "narration": "युधिष्ठिर ने दोनों माताओं के लिए एक ही न्याय चुना। और यक्ष ने प्रसन्न होकर उनके चारों भाई लौटा दिए।",
+        "imagePrompt": "Vertical 9:16 live-action ancient Indian epic film still, physically plausible locations, natural light and weathered cotton. No overlay, text, counter, typography or collage. Yudhishthira has a short dark beard, tied hair, sand-colored dhoti and narrow ochre shoulder sash. Nakula wears green. The five brothers stand together on the same bank now, fabric damp, looking at one another with quiet relief."
+      }
+    ]
+  }
+}

@@ -95,6 +95,9 @@ export function YouTubeExportTab({
   const { fetch, profile, account } = useWorkspaceApi();
   const [renderedVideo, setRenderedVideo] = useState<string | null>(() => script?.renderedVideoUrl || script?.timelineConfig?.renderedVideoUrl || null);
   const [videoFilename, setVideoFilename] = useState<string | null>(null);
+  const [cover, setCover] = useState<{ scriptId: string; prompt: string; url: string } | null>(null);
+  const [coverBusy, setCoverBusy] = useState(false);
+  const [coverMessage, setCoverMessage] = useState('');
   const [videoResolution, setVideoResolution] = useState<string>(profile !== 'shorts' ? '1920x1080' : '1080x1920');
   const [checkingVideo, setCheckingVideo] = useState(true);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -444,7 +447,8 @@ export function YouTubeExportTab({
     const candidateImages = images.length > 0 ? images : fallbackRefImages;
     const selectedImg = candidateImages[selectedThumbnailIndex] || candidateImages[0];
     const rawFilename = selectedImg?.url ? selectedImg.url.split('/').pop() : undefined;
-    const thumbnailFilename = rawFilename && /\.(png|jpe?g)$/i.test(rawFilename) ? rawFilename : undefined;
+    const thumbnailFilename = profile === 'long' && script.scenePlan?.thumbnailPrompt?.trim() ? undefined
+      : rawFilename && /\.(png|jpe?g)$/i.test(rawFilename) ? rawFilename : undefined;
 
     const progressTimer = setInterval(() => {
       setUploadProgress((prev) => {
@@ -499,6 +503,9 @@ export function YouTubeExportTab({
 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Upload failed');
+      setCoverMessage(data.thumbnailStatus === 'failed'
+        ? 'The video uploaded. YouTube rejected the thumbnail. Check custom thumbnail permissions in YouTube Studio.'
+        : data.thumbnailStatus === 'applied' ? 'Custom thumbnail uploaded.' : '');
 
       setUploadProgress(100);
       setUploadStage(data.scheduled ? 'Scheduled on YouTube!' : 'Upload Complete!');
@@ -534,6 +541,28 @@ export function YouTubeExportTab({
     prompt: ref.prompt || '',
   }));
   const readyImages = stillImages.length > 0 ? stillImages : fallbackRefImages;
+  const coverPrompt = script?.scenePlan?.thumbnailPrompt?.trim() || '';
+  const activeCover = cover?.scriptId === script?.id && cover?.prompt === coverPrompt ? cover : null;
+  const dedicatedCover = profile === 'long' && Boolean(coverPrompt);
+
+  async function prepareCover() {
+    if (!script) return;
+    setCoverBusy(true);
+    setCoverMessage('');
+    try {
+      const response = await fetch('/api/youtube/thumbnail', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scriptId: script.id, regenerate: Boolean(activeCover) }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Thumbnail generation failed');
+      setCover({ scriptId: script.id, prompt: coverPrompt, url: data.url + '?v=' + Date.now() });
+    } catch (error) {
+      setCoverMessage(error instanceof Error ? error.message : 'Thumbnail generation failed');
+    } finally {
+      setCoverBusy(false);
+    }
+  }
 
   return (
     <div className="flex h-full flex-col overflow-y-auto p-4 md:p-6">
@@ -687,10 +716,19 @@ export function YouTubeExportTab({
                 <ImageIcon className="h-3.5 w-3.5 text-accent" />
                 2. Video Thumbnail
               </span>
-              <span className="text-[10px] text-gray-500">Select frame for cover</span>
+              <span className="text-[10px] text-gray-500">{dedicatedCover ? '16:9 custom cover' : 'Select frame for cover'}</span>
             </div>
 
-            {readyImages.length === 0 ? (
+            {dedicatedCover ? (
+              <div className="space-y-2">
+                {activeCover && <img src={activeCover.url} alt="Custom YouTube thumbnail" className="aspect-video w-full rounded-lg object-cover" />}
+                <button type="button" disabled={coverBusy || uploading} onClick={prepareCover}
+                  className="rounded-lg border border-border px-3 py-2 text-xs font-medium disabled:opacity-50">
+                  {coverBusy ? 'Generating thumbnail…' : activeCover ? 'Regenerate thumbnail' : 'Generate thumbnail preview'}
+                </button>
+                {!activeCover && <p className="text-xs text-gray-400">Upload generates and applies a cover if you skip the preview.</p>}
+              </div>
+            ) : readyImages.length === 0 ? (
               <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-gray-500">
                 No generated images available for thumbnail selection.
               </div>
@@ -725,6 +763,7 @@ export function YouTubeExportTab({
                 })}
               </div>
             )}
+            {coverMessage && <p role="status" className="mt-2 text-xs text-gray-300">{coverMessage}</p>}
           </div>
         </div>
 
@@ -1135,7 +1174,7 @@ export function YouTubeExportTab({
               {ytStatus.authenticated ? (
                 <button
                   onClick={handleUploadToYouTube}
-                  disabled={uploading || !renderedVideo || !title.trim()}
+                  disabled={uploading || coverBusy || !renderedVideo || !title.trim()}
                   className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 p-3.5 text-sm font-bold text-white shadow-lg hover:from-red-700 hover:to-rose-700 disabled:opacity-40 transition-all"
                 >
                   {uploading ? (

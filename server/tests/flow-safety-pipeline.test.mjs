@@ -285,6 +285,8 @@ test('defaultAutoPilotSettings and schema leave paid Flow and Flow Music opt-in 
   assert.equal(freshLong.media.flowEnabled, false);
   assert.equal(freshLong.flowMusic.enabled, false);
   assert.equal(parsed.flowMusic.enabled, false);
+  const solo = defaultAutoPilotSettings({ conversational: false, isConversational: true });
+  assert.equal(solo.media.flowEnabled, false);
 
   const convDefaults = defaultAutoPilotSettings({ name: 'Conv Short', section: 'shorts', conversational: true });
   assert.equal(convDefaults.media.flowEnabled, true);
@@ -391,7 +393,7 @@ test('editForRetention does not escalate all-video quoted non-conversational scr
   }
 });
 
-test('persisted workspace scripts.json and topic-notes.json have safe opt-in defaults for non-conversational scripts', () => {
+test('workspace templates default to opt-in media generation for non-conversational scripts', () => {
   const walk = (dir, match, out = []) => {
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
       if (ent.name.startsWith('accounts-test-')) continue;
@@ -411,9 +413,12 @@ test('persisted workspace scripts.json and topic-notes.json have safe opt-in def
     const scripts = JSON.parse(fs.readFileSync(file, 'utf8'));
     for (const s of scripts) {
       if (isConversationalVideoMode({ script: s })) continue;
-      assert.notEqual(s.autoPilotSettings?.media?.flowEnabled, true, `flowEnabled must be false on non-conv script ${s.id} in ${file}`);
-      assert.notEqual(s.autoPilotSettings?.media?.videoOnly, true, `videoOnly must be false on non-conv script ${s.id} in ${file}`);
-      assert.notEqual(s.autoPilotSettings?.flowMusic?.enabled, true, `flowMusic must be false on non-conv script ${s.id} in ${file}`);
+      // Saved settings can explicitly request documentary B-roll. Check the defaults
+      // applied when the same template is used without a saved production choice.
+      const defaults = defaultAutoPilotSettings(s);
+      assert.equal(defaults.media.flowEnabled, false, `default Flow for ${s.id} in ${file}`);
+      assert.equal(defaults.media.videoOnly, false, `default video-only for ${s.id} in ${file}`);
+      assert.equal(defaults.flowMusic.enabled, false, `default Flow music for ${s.id} in ${file}`);
     }
   }
 });

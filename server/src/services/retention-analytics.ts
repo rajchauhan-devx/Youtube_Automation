@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import { google } from 'googleapis';
 import { createOAuth2Client, verifyChannel } from './youtube-auth.js';
-import { tokenPath } from './accounts.js';
+import { getAccount, tokenPath } from './accounts.js';
 import { currentWorkspace } from './workspace.js';
 import { syncTopicNotes, updateTopicMemory, type TopicEntry } from './topic-notes.js';
 import type { RetentionPerformance } from './retention-types.js';
+import { isAncientDharmaShorts } from './autopilot-settings.js';
+import { parseIsoDurationSeconds } from './youtube-studio.js';
 
 export interface PerformanceSync {
   status: 'updated' | 'empty' | 'pending' | 'needs_connection' | 'unavailable';
@@ -40,6 +42,8 @@ export function performanceFromReports(entry: TopicEntry, summary: Parameters<ty
   }
   return { status: aggregate && aggregate.views >= 100 && curve.length ? 'ready' : 'insufficient_data',
     fetchedAt: new Date().toISOString(), startDate, endDate, views: aggregate?.views || 0,
+    ...(aggregate && Number.isFinite(aggregate.engagedViews) ? { engagedViews: aggregate.engagedViews } : {}),
+    ...(aggregate && Number.isFinite(aggregate.shares) ? { shares: aggregate.shares } : {}),
     averageViewDuration: aggregate?.averageViewDuration || 0, averageViewPercentage: aggregate?.averageViewPercentage || 0,
     curve, dips: dips.sort((a, b) => b.drop - a.drop).slice(0, 5) };
 }
@@ -50,30 +54,56 @@ export async function syncRetentionPerformance(force = false, signal?: AbortSign
   if (!notes.topics.length) return { status: 'empty', updated: 0, message: 'Performance memory will fill after videos are exported and YouTube has watch-time data.' };
   const client = createOAuth2Client(accountId);
   if (!client || !fs.existsSync(tokenPath(accountId))) return { status: 'needs_connection', updated: 0, message: 'Connect this profile to YouTube to import retention data.' };
+  const verifyAvailability = isAncientDharmaShorts('shorts', getAccount(accountId));
+  const lastChecked = (entry: TopicEntry) => verifyAvailability
+    ? entry.youtubeAvailability?.checkedAt || '' : entry.performance?.fetchedAt || '';
+  const now = new Date();
   const pending = notes.topics.filter(entry => {
     const uploadedAt = Date.parse(entry.uploadedAt);
-    if (!Number.isFinite(uploadedAt) || Date.now() - uploadedAt < 48 * 60 * 60 * 1000) return false;
-    return force || !entry.performance || Date.now() - Date.parse(entry.performance.fetchedAt) > 24 * 60 * 60 * 1000;
-  }).sort((a, b) => (a.performance?.fetchedAt || '').localeCompare(b.performance?.fetchedAt || '')).slice(0, 20);
+    if (!Number.isFinite(uploadedAt) || now.getTime() - uploadedAt < 48 * 60 * 60 * 1000) return false;
+    return force || !lastChecked(entry) || now.getTime() - Date.parse(lastChecked(entry)) > 24 * 60 * 60 * 1000;
+  }).sort((a, b) => lastChecked(a).localeCompare(lastChecked(b))).slice(0, 20);
   if (!pending.length) return { status: 'pending', updated: 0, message: 'Saved reports are current, or YouTube needs more time to process these uploads.' };
   let updated = 0;
   try {
     signal?.throwIfAborted();
     await verifyChannel(client, accountId);
+    const videos = verifyAvailability ? new Map((await google.youtube({ version: 'v3', auth: client }).videos.list({
+      part: ['snippet', 'status', 'contentDetails'], id: pending.map(entry => entry.videoId),
+    }, { signal, timeout: 20000 })).data.items?.map(video => [video.id, video])) : undefined;
     const analytics = google.youtubeAnalytics({ version: 'v2', auth: client });
-    const endDate = youtubeReportDate(new Date());
-    for (const entry of pending) {
+    const endDate = youtubeReportDate(now);
+    const reportEntries = pending.flatMap(entry => {
+      if (!videos) return [{ entry, publishedAt: entry.uploadedAt }];
+      const video = videos.get(entry.videoId);
+      const privacy = video?.status?.privacyStatus;
+      const publishedAt = video?.snippet?.publishedAt || entry.uploadedAt;
+      const status = privacy === 'public' || privacy === 'unlisted' ? privacy
+        : privacy === 'private' ? (video?.status?.publishAt ? 'scheduled' : 'private') : 'unavailable';
+      const youtubeAvailability = { status, checkedAt: now.toISOString() } as const;
+      const duration = parseIsoDurationSeconds(video?.contentDetails?.duration || undefined);
+      const patch: Parameters<typeof updateTopicMemory>[1] = { youtubeAvailability };
+      if (entry.production && duration > 0 && Math.abs(entry.production.duration - duration) > 1) {
+        patch.production = { ...entry.production, duration };
+      }
+      updateTopicMemory(entry.videoId, patch, accountId);
+      if (status !== 'public' || now.getTime() - Date.parse(publishedAt) < 48 * 60 * 60 * 1000) return [];
+      return [{ entry: { ...entry, ...patch }, publishedAt }];
+    });
+    for (const { entry, publishedAt } of reportEntries) {
       signal?.throwIfAborted();
-      const startDate = youtubeReportDate(entry.uploadedAt);
+      const startDate = youtubeReportDate(publishedAt);
       const base = { ids: 'channel==MINE', startDate, endDate, filters: `video==${entry.videoId}` };
-      const summary = await analytics.reports.query({ ...base, metrics: 'views,averageViewDuration,averageViewPercentage' }, { signal, timeout: 20000 });
+      const metrics = verifyAvailability && entry.profile === 'shorts' ? 'views,averageViewDuration,averageViewPercentage,engagedViews,shares' : 'views,averageViewDuration,averageViewPercentage';
+      const summary = await analytics.reports.query({ ...base, metrics }, { signal, timeout: 20000 });
       const retention = await analytics.reports.query({ ...base, dimensions: 'elapsedVideoTimeRatio', metrics: 'audienceWatchRatio,relativeRetentionPerformance' }, { signal, timeout: 20000 });
       signal?.throwIfAborted();
       if (!summary.data.rows?.length && entry.performance?.status === 'ready') continue;
       updateTopicMemory(entry.videoId, { performance: performanceFromReports(entry, summary.data, retention.data, startDate, endDate) }, accountId);
       updated++;
     }
-    return { status: 'updated', updated, message: `Updated watch-time and retention reports for ${updated} video${updated === 1 ? '' : 's'}.` };
+    const checked = videos ? `Checked YouTube visibility for ${pending.length} uploads. ` : '';
+    return { status: 'updated', updated, message: `${checked}Updated watch-time and retention reports for ${updated} video${updated === 1 ? '' : 's'}.` };
   } catch (error) {
     signal?.throwIfAborted();
     const code = (error as { code?: number }).code;

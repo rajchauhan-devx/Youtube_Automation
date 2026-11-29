@@ -7,6 +7,18 @@ export interface RetentionHook {
   payoff: string;
   reason: string;
 }
+export interface VisualStoryBeat {
+  discovery: string;
+  visual: string;
+}
+
+export interface VisualStoryPlan {
+  approach: 'action-and-reaction' | 'choice-and-consequence' | 'change-of-scale' | 'visual-comparison' | 'object-match-cut' | 'demonstration';
+  firstAnswer: VisualStoryBeat;
+  turns: VisualStoryBeat[];
+  payoff: VisualStoryBeat;
+}
+
 export interface RetentionPlan {
   version: 1;
   topic: string;
@@ -22,6 +34,8 @@ export interface RetentionPlan {
   musicMood: 'calm' | 'cinematic' | 'epic' | 'upbeat' | 'none';
   memoryEvidence: string;
   openingTarget?: 'first-ten-seconds';
+  targetDuration?: number;
+  visualStory?: VisualStoryPlan;
   storyMap?: import('./editorial/documentary-topic-vetter.js').FiveActRetentionStoryMap;
   vettedScorecard?: import('./editorial/documentary-topic-vetter.js').RetentionScorecard;
 }
@@ -29,7 +43,7 @@ export interface RetentionEdit {
   sourceHash: string;
   plan: ScenePlan;
   notes: string[];
-  sceneDirections: { sceneId: string; purpose: string; motion: 'hold' | 'slow-zoom-in' | 'drift-left' | 'drift-right' | 'push-in' | 'pull-out' | 'pan-left' | 'pan-right' | 'rise' | 'drift-in' | 'drift-out'; transition: 'cut' | 'dissolve' }[];
+  sceneDirections: { sceneId: string; purpose: string; motion: 'hold' | 'slow-zoom-in' | 'drift-left' | 'drift-right' | 'push-in' | 'pull-out' | 'pan-left' | 'pan-right' | 'rise' | 'drift-in' | 'drift-out'; transition: 'cut' | 'dissolve'; storyBeat?: 'first-answer' | 'story-turn' | 'payoff' }[];
   editedAt: string;
   auditReport?: import('./editorial/professional-script-doctor.js').ScriptDoctorAuditReport;
   scriptDoctorSummary?: {
@@ -47,6 +61,7 @@ export interface RetentionReview {
   renderHash: string;
   productionHash: string;
   duration: number;
+  openingTitle?: string;
   sampleTimes: number[];
   findings: { severity: 'blocker' | 'note'; category: string; detail: string }[];
   summary: string;
@@ -57,6 +72,7 @@ export interface ProductionMemory {
   title: string;
   duration: number;
   musicMood: string;
+  visualApproach?: VisualStoryPlan['approach'];
   scenes: { sceneId: string; start: number; end: number; purpose: string }[];
 }
 export interface RetentionPerformance {
@@ -65,6 +81,8 @@ export interface RetentionPerformance {
   startDate: string;
   endDate: string;
   views: number;
+  engagedViews?: number;
+  shares?: number;
   averageViewDuration: number;
   averageViewPercentage: number;
   curve: { elapsed: number; watchRatio: number; relativePerformance?: number }[];

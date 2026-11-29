@@ -15,6 +15,7 @@ const { selectAutoPilotTopic } = await import('../dist/services/autopilot-topic.
 const { store } = await import('../dist/services/store.js');
 const { workspacesRouter } = await import('../dist/routes/workspaces.js');
 const auth = await import('../dist/services/youtube-auth.js');
+accounts.updateAccount('default', { name: 'Ancient Dharma' });
 const a = accounts.createAccount('Historical Mysteries');
 const b = accounts.createAccount('Against the Odds');
 notes.initializeTopicNotes();
@@ -90,14 +91,14 @@ test('AI research receives this profile, template and full history; rejects exac
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test('Ancient Dharma topic research enforces balanced multi-pillar rotation across Ramayana, Mahabharata and Ancient India Dharma', async () => {
+test('Ancient Dharma Shorts topic research favors a concrete Ramayana story with a compact runtime', async () => {
   const originalFetch = globalThis.fetch;
   let sentPrompt = '';
   globalThis.fetch = async (url, options) => {
     const body = JSON.parse(options.body);
     sentPrompt = body.contents[0].parts[0].text;
     const candidates = [
-      { topic: 'Krishna & Arjuna: The Dilemma of War at Kurukshetra', reason: 'Mahabharata epic core dialogue', duplicateOf: null },
+      { topic: 'Why Hanuman brought Rama’s ring to Sita', reason: 'A recognizable object and a clear payoff', duplicateOf: null },
       { topic: 'Nachiketa & Yama: The Secret of Immortality', reason: 'Upanishadic ancient India dharma', duplicateOf: null },
     ];
     return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ candidates }) }] } }] });
@@ -112,12 +113,11 @@ test('Ancient Dharma topic research enforces balanced multi-pillar rotation acro
   try {
     await ws.workspaceContext.run(scope('default'), async () => {
       const result = await selectAutoPilotTopic(request);
-      assert.equal(result.topic, 'Krishna & Arjuna: The Dilemma of War at Kurukshetra');
-      assert.match(sentPrompt, /MANDATORY TOPIC ROTATION FOR ANCIENT DHARMA/);
-      assert.match(sentPrompt, /Sacred Ramayana/);
-      assert.match(sentPrompt, /Sacred Mahabharata/);
-      assert.match(sentPrompt, /Ancient India Dharma/);
-      assert.match(sentPrompt, /Rotate across these three pillars/);
+      assert.equal(result.topic, 'Why Hanuman brought Rama’s ring to Sita');
+      assert.match(sentPrompt, /target duration: 60 seconds/);
+      assert.match(sentPrompt, /Prefer a fresh, source-supported Ramayana episode/);
+      assert.match(sentPrompt, /a first meaningful answer within ten seconds/);
+      assert.doesNotMatch(sentPrompt, /MANDATORY TOPIC ROTATION/);
     });
   } finally { globalThis.fetch = originalFetch; }
 });

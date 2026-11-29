@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { X, Sparkles, Play, AlertCircle, Loader2 } from 'lucide-react';
 import type { Script } from '../../data';
-import { AutoPilotSettingsSchema, autoPilotSettingsForNewRun, isAncientDharmaShorts, type AutoPilotSettings } from '../../../server/src/services/autopilot-settings';
+import { AutoPilotSettingsSchema, autoPilotSettingsForNewRun, autoPilotTargetDuration, isAncientDharmaShorts, type AutoPilotSettings } from '../../../server/src/services/autopilot-settings';
 import { useWorkspaceApi } from '../../services/workspaceApi';
 import { AutoPilotSettingsPanel } from './AutoPilotSettingsPanel';
 
@@ -138,13 +138,6 @@ export function ScriptRunModal({
               autoFocus
             />
           </div>
-          {mode === 'auto' && (
-            <p className="text-xs leading-relaxed text-muted">
-              Auto-Pilot checks this profile’s topic notes before production. {settings.youtube.enabled
-                ? ancientDharmaShorts ? 'You’ll review the finished opening and title before YouTube export.' : 'After a successful YouTube export, the topic is saved so it won’t be selected again.'
-                : 'With No Export selected, the video will be rendered for you to export manually.'}
-            </p>
-          )}
           <div className="space-y-2">
             <label htmlFor="run-instructions" className="studio-label">
               AI instructions · Optional
@@ -166,8 +159,8 @@ export function ScriptRunModal({
                 <Sparkles className="h-3.5 w-3.5" />
                 Auto-Pilot ({settings.youtube.enabled ? 'Topic Research → YouTube Export' : 'Topic Research → Render & Review, Manual Export'})
               </div>
-              AI selects a fresh topic, compares three hooks, plans the title and thumbnail, edits the story, produces the video{settings.presenter?.enabled ? ` with MuseTalk AI Presenter (${settings.presenter.widthPercent}% size)` : ''}, and reviews sampled final visuals and audio. {settings.youtube.enabled
-                ? ancientDharmaShorts ? 'You approve the opening and title after the automated review.' : 'Uploads directly to YouTube upon passing review.'
+              {ancientDharmaShorts ? `Targets ${autoPilotTargetDuration(script.duration || 30, true)} seconds and checks the rendered opening against the upload title.` : 'Plans the hook and title, produces the video, and reviews the finished visuals and audio.'} {settings.youtube.enabled
+                ? 'Uploads to YouTube automatically after a passing review.'
                 : 'Final video will be rendered and ready for manual export.'}
             </div>
           )}

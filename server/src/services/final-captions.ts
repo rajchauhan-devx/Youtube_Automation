@@ -14,7 +14,7 @@ export function synchronizedCaptionAss(plan: ScenePlan, sync: NarrationSync, wid
     if (!timing) throw new Error('Caption timing is missing a narration scene.');
     const start = Math.round(timing.startSample / sync.sampleRate * 30) / 30;
     const end = i === plan.scenes.length - 1 ? sync.totalSamples / sync.sampleRate : Math.round(timing.endSample / sync.sampleRate * 30) / 30;
-    const ass = autoEditAss(scene.narration, end - start, '', width, height, settings || editingPreset('documentary'), true);
+    const ass = autoEditAss(scene.narration, end - start, '', width, height, settings || editingPreset('documentary'), true, sync.sceneWordStarts?.[scene.id], start);
     if (!header) {
       header = ass.split('Dialogue:')[0];
       if (height > width) header = header.replace(/^Style: Caption,[^\r\n]+/m, line => {

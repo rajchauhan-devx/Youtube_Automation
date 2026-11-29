@@ -13,6 +13,7 @@ export interface TopicEntry {
   uploadedAt: string;
   production?: ProductionMemory;
   performance?: RetentionPerformance;
+  youtubeAvailability?: { status: 'public' | 'scheduled' | 'private' | 'unlisted' | 'unavailable'; checkedAt: string };
 }
 export interface TopicNotes {
   accountId: string;
@@ -66,7 +67,7 @@ export function recordUploadedTopic(entry: TopicEntry, accountId = currentWorksp
   atomicJson(topicNotesPath(accountId), notes);
 }
 
-export function updateTopicMemory(videoId: string, patch: Pick<TopicEntry, 'production' | 'performance'>, accountId = currentWorkspace().accountId): void {
+export function updateTopicMemory(videoId: string, patch: Pick<TopicEntry, 'production' | 'performance' | 'youtubeAvailability'>, accountId = currentWorkspace().accountId): void {
   const notes = readTopicNotes(accountId);
   const entry = notes.topics.find(entry => entry.videoId === videoId);
   if (!entry) throw new Error('Video not found in this profile’s upload history');

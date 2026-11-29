@@ -2,6 +2,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { flowProfileDir, flowStatus } from './profile.js';
+import { atomicJson } from '../accounts.js';
+import { generatedDir, workspaceDir, workspaceKey } from '../workspace.js';
+import { safeSegment, containedFile } from '../paths.js';
 import { store } from '../store.js';
 import { isConversationalVideoMode } from '../channel-editorial.js';
 import { resolveTtsProvider } from '../omnivoice.js';
@@ -29,46 +32,14 @@ export interface FlowJobSpec {
 }
 
 export function findReferenceImageForScene(scriptId: string, sceneIndex: number): string | undefined {
-  const rootData = path.resolve(flowProfileDir(), '..', '..');
-  const pad = String(sceneIndex).padStart(2, '0');
-  interface Candidate { filePath: string; mtime: number; isExactScene: boolean; isSceneZero: boolean }
-  const candidates: Candidate[] = [];
-
-  function search(dir: string): void {
-    if (!fs.existsSync(dir)) return;
-    try {
-      const entries = fs.readdirSync(dir, { withFileTypes: true });
-      for (const ent of entries) {
-        const full = path.join(dir, ent.name);
-        if (ent.isDirectory()) {
-          if (ent.name === scriptId && (dir.endsWith('generated') || dir.includes('generated'))) {
-            try {
-              const files = fs.readdirSync(full);
-              for (const f of files) {
-                const ext = path.extname(f).toLowerCase();
-                if (['.png', '.jpg', '.jpeg', '.webp'].includes(ext)) {
-                  const filePath = path.join(full, f);
-                  const stat = fs.statSync(filePath);
-                  const isExactScene = f.startsWith('image-' + pad + '-') || f.startsWith('ref-frame-' + pad + '-') || f.startsWith('import_' + sceneIndex + '_');
-                  const isSceneZero = f.startsWith('image-00-') || f.startsWith('ref-frame-00-') || f.startsWith('import_0_');
-                  candidates.push({ filePath, mtime: stat.mtimeMs, isExactScene, isSceneZero });
-                }
-              }
-            } catch {}
-          } else if (!ent.name.startsWith('.') && ent.name !== 'node_modules') {
-            search(full);
-          }
-        }
-      }
-    } catch {}
-  }
-
-  search(rootData);
-  const exact = candidates.filter(c => c.isExactScene).sort((a, b) => b.mtime - a.mtime);
-  if (exact.length) return exact[0].filePath;
-  const master = candidates.filter(c => c.isSceneZero).sort((a, b) => b.mtime - a.mtime);
-  if (master.length) return master[0].filePath;
-  return undefined;
+  if (!safeSegment(scriptId) || !Number.isInteger(sceneIndex) || sceneIndex < 0) return undefined;
+  const dir = containedFile(generatedDir(), scriptId);
+  if (!fs.existsSync(dir)) return undefined;
+  const prefix = String(sceneIndex).padStart(2, '0');
+  const names = fs.readdirSync(dir).filter(name => /\.(png|jpe?g|webp)$/i.test(name) &&
+    (name.startsWith('image-'+prefix+'-') || name.startsWith('ref-frame-'+prefix+'-') || name.startsWith('import_'+sceneIndex+'_')));
+  const newest = names.map(name => containedFile(dir,name)).sort((a,b)=>fs.statSync(b).mtimeMs-fs.statSync(a).mtimeMs)[0];
+  return newest || (sceneIndex > 0 ? findReferenceImageForScene(scriptId,0) : undefined);
 }
 
 export type FlowJobModel = FlowModel;
@@ -82,6 +53,7 @@ export interface StepLog {
 
 export interface FlowJob extends FlowJobSpec {
   id: string;
+  scope?: string;
   state: FlowJobState;
   model: FlowModel;
   aspect: 'portrait' | 'landscape';
@@ -209,7 +181,7 @@ export function cleanFlowPrompt(rawPrompt: string, options: { stripLipSync?: boo
     cleaned = cleaned.replace(/\bfeathers?\b/gi, '');
     cleaned = cleaned.replace(/\bfeathered\b/gi, '');
     if (!/no wings/i.test(cleaned)) {
-      cleaned = `${cleaned}, muscular vanara monkey warrior with long curled tail, golden crown and crimson dhoti, strictly NO wings, NO feathers, wingless divine form`;
+      cleaned = `${cleaned}, preserve the established vanara identity and wardrobe in the reference image, wingless`;
     }
   }
 
@@ -241,51 +213,46 @@ function wrapPrompt(prompt: string, model: FlowModel, aspect: string, duration: 
 
 const jobs = new Map<string, FlowJob>();
 const controllers = new Map<string, AbortController>();
-// Per-episode spend guard: scriptId -> credits committed this process lifetime.
-const spend = new Map<string, number>();
+let starting = false;
+const loaded = new Set<string>();
+const scope = () => workspaceKey('flow');
 
-export const flowJobsBusy = () => [...jobs.values()].some(job => job.state === 'queued' || job.state === 'running');
+function persistJob(job: FlowJob) {
+  if (!job.dryRun) atomicJson(path.join(workspaceDir(),'.flow-jobs',job.id+'.json'),job);
+}
+function restoreJobs() {
+  if (loaded.has(scope())) return;
+  const dir = path.join(workspaceDir(),'.flow-jobs');
+  for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+    if (!/^flow_[a-zA-Z0-9-]+\.json$/.test(name)) continue;
+    const job: FlowJob = JSON.parse(fs.readFileSync(path.join(dir,name),'utf8'));
+    if (job.scope !== scope() || job.id+'.json' !== name) throw new Error('Invalid saved Flow job.');
+    if (job.state === 'running' || job.state === 'queued') {
+      const download = path.join(flowDownloadsDir(),job.id+'.mp4');
+      if (fs.existsSync(download) && fs.statSync(download).size > 8192) {
+        job.state='done'; job.progress=100; job.result={downloadId:job.id,bytes:fs.statSync(download).size};
+      } else {
+        job.state='error'; job.error='Local server restarted before this job completed. Check the provider submission before retrying.';
+      }
+      persistJob(job);
+    }
+    jobs.set(job.id,job);
+  }
+  loaded.add(scope());
+}
+export const flowJobsBusy = () => starting || [...jobs.values()].some(job => job.state === 'queued' || job.state === 'running');
 export function flowJobStatus(id: string): FlowJob | undefined {
-  return jobs.get(id);
+  restoreJobs();
+  const job = jobs.get(id);
+  return job?.scope === scope() ? job : undefined;
 }
-
 export function flowJobsFor(scriptId: string): FlowJob[] {
-  return [...jobs.values()].filter((job) => job.scriptId === scriptId);
+  restoreJobs();
+  return [...jobs.values()].filter(job => job.scope === scope() && job.scriptId === scriptId);
 }
-
 
 function findScriptForFlow(scriptId: string): any {
-  try {
-    const fromStore = store.getById<any>('scripts', scriptId);
-    if (fromStore) return fromStore;
-  } catch {}
-
-  const rootData = path.resolve(flowProfileDir(), '..', '..');
-  const globalPath = path.join(rootData, 'scripts.json');
-  if (fs.existsSync(globalPath)) {
-    try {
-      const list = JSON.parse(fs.readFileSync(globalPath, 'utf8'));
-      const s = list.find((x: any) => x.id === scriptId);
-      if (s) return s;
-    } catch {}
-  }
-
-  const accountsDir = path.join(rootData, 'accounts');
-  if (fs.existsSync(accountsDir)) {
-    try {
-      for (const acc of fs.readdirSync(accountsDir)) {
-        for (const prof of ['shorts', 'long', 'mixed']) {
-          const p = path.join(accountsDir, acc, 'profiles', prof, 'scripts.json');
-          if (fs.existsSync(p)) {
-            const list = JSON.parse(fs.readFileSync(p, 'utf8'));
-            const s = list.find((x: any) => x.id === scriptId);
-            if (s) return s;
-          }
-        }
-      }
-    } catch {}
-  }
-  return null;
+  return store.getById<any>('scripts',scriptId);
 }
 
 export function isFlowVoiceEngine(scriptDoc?: any, spec?: FlowJobSpec): boolean {
@@ -325,6 +292,12 @@ export function isFlowVoiceEngine(scriptDoc?: any, spec?: FlowJobSpec): boolean 
 }
 
 export async function startFlowJob(spec: FlowJobSpec): Promise<FlowJob> {
+  restoreJobs();
+  if (starting) throw new Error('A Flow job is starting.');
+  starting = true;
+  try { return await submitFlowJob(spec); } finally { starting = false; }
+}
+async function submitFlowJob(spec: FlowJobSpec): Promise<FlowJob> {
   const active = [...jobs.values()].some((job) => job.state === 'queued' || job.state === 'running');
   if (active) throw new Error('A Flow job is already running. Wait or cancel it first (one profile = one writer).');
   let prompt = (spec.prompt || '').trim();
@@ -371,9 +344,19 @@ export async function startFlowJob(spec: FlowJobSpec): Promise<FlowJob> {
   if (comboError) throw new Error(comboError);
   const dryRun = spec.dryRun !== false; // default safe: prepare only, 0 credits
   const cost = dryRun ? 0 : COSTS[model](duration);
+  if (spec.referenceImagePath && !fs.existsSync(spec.referenceImagePath)) throw new Error('Requested scene reference is missing.');
+  const resolvedRef = spec.referenceImagePath && fs.existsSync(spec.referenceImagePath)
+    ? spec.referenceImagePath
+    : findReferenceImageForScene(spec.scriptId, spec.sceneIndex);
+
+  if (resolvedRef) {
+    const root = containedFile(generatedDir(),spec.scriptId);
+    if (!fs.existsSync(root) || path.dirname(fs.realpathSync(resolvedRef)) !== fs.realpathSync(root) || !/\.(png|jpe?g|webp)$/i.test(resolvedRef)) throw new Error('Choose a generated reference belonging to this episode.');
+  }
+  const referenceHash = resolvedRef ? crypto.createHash('sha256').update(fs.readFileSync(resolvedRef)).digest('hex') : null;
   const idempotencyKey = crypto.createHash('sha256')
-    .update(JSON.stringify([spec.scriptId, spec.sceneIndex, prompt, model, aspect, duration, resolution])).digest('hex');
-  const existing = [...jobs.values()].find((job) => job.idempotencyKey === idempotencyKey && job.state === 'done' && job.result);
+    .update(JSON.stringify([workspaceKey(spec.scriptId), spec.sceneIndex, prompt, model, aspect, duration, resolution, referenceHash])).digest('hex');
+  const existing = flowJobsFor(spec.scriptId).find((job) => job.idempotencyKey === idempotencyKey && job.state === 'done' && job.result);
   if (existing) return existing; // idempotent retry returns the file, never re-bills
 
   const status = await flowStatus();
@@ -382,7 +365,7 @@ export async function startFlowJob(spec: FlowJobSpec): Promise<FlowJob> {
   if (dryRun) {
     const now = new Date().toISOString();
     const job: FlowJob = {
-      ...spec,
+      ...spec, scope:scope(),
       prompt,
       id: `flow_${crypto.randomUUID()}`,
       state: 'done',
@@ -401,18 +384,16 @@ export async function startFlowJob(spec: FlowJobSpec): Promise<FlowJob> {
     throw new Error('No Flow login in this profile yet. GET /api/flow/login-hint, sign in once (headed), then retry.');
   }
   const budget = status.creditBudgetPerEpisode;
-  const committed = spend.get(spec.scriptId) || 0;
+  const history = flowJobsFor(spec.scriptId);
+  if (history.some(job=>job.idempotencyKey===idempotencyKey && job.progress>=45 && job.state!=='done')) throw new Error('This take may already have been submitted. Reconcile its provider outcome before buying another.');
+  const committed = history.filter(job=>!job.dryRun && (job.progress>=45 || job.state==='done')).reduce((sum,job)=>sum+job.cost,0);
   if (committed + cost > budget) {
     throw new Error(`Episode budget exceeded: ${committed + cost} > ${budget} credits. Raise FLOW_CREDIT_BUDGET_PER_EPISODE or pick Lite/Fast.`);
   }
 
-  const resolvedRef = spec.referenceImagePath && fs.existsSync(spec.referenceImagePath)
-    ? spec.referenceImagePath
-    : findReferenceImageForScene(spec.scriptId, spec.sceneIndex);
-
   const now = new Date().toISOString();
   const job: FlowJob = {
-    ...spec,
+    ...spec, scope:scope(),
     prompt,
     referenceImagePath: resolvedRef,
     id: `flow_${crypto.randomUUID()}`,
@@ -424,7 +405,7 @@ export async function startFlowJob(spec: FlowJobSpec): Promise<FlowJob> {
     log: [],
     preview: { promptWrapped: wrapPrompt(prompt, model, aspect, duration), warnings: [] },
   };
-  spend.set(spec.scriptId, committed + cost);
+  persistJob(job);
   jobs.set(job.id, job);
 
   // Async: the request returns 202 immediately; the client polls the job.
@@ -459,8 +440,10 @@ async function runLive(jobId: string, signal: AbortSignal): Promise<void> {
       onStage: (stage, progress) => {
         const current = jobs.get(jobId);
         if (!current) return;
+        const submitting = progress >= 45 && current.progress < 45;
         current.stage = stage;
         current.progress = progress;
+        if (submitting) persistJob(current);
         current.updatedAt = new Date().toISOString();
       },
       logStep: (entry) => {
@@ -493,19 +476,20 @@ async function runLive(jobId: string, signal: AbortSignal): Promise<void> {
     }
     current.updatedAt = new Date().toISOString();
   } finally {
+    persistJob(job);
     controllers.delete(jobId);
   }
 }
 
 export async function cancelFlowJob(id: string): Promise<FlowJob> {
-  const job = jobs.get(id);
+  const job = flowJobStatus(id);
   if (!job) throw new Error('Flow job not found.');
   controllers.get(id)?.abort();
   controllers.delete(id);
   if (job.state === 'queued' || job.state === 'running') {
     job.state = 'cancelled';
     job.stage = 'Cancelled by user. No further credits will be spent.';
-    if (!job.dryRun) spend.set(job.scriptId, Math.max(0, (spend.get(job.scriptId) || 0) - job.cost));
+    persistJob(job);
   }
   job.updatedAt = new Date().toISOString();
   return job;
@@ -521,7 +505,7 @@ export function flowDownloadsDir(): string {
 // downloads dir, nothing else on disk is reachable.
 export function resolveFlowDownload(downloadId: string): string | null {
   if (!/^flow_[A-Za-z0-9-]{1,80}$/.test(downloadId)) return null;
-  const job = jobs.get(downloadId);
+  const job = flowJobStatus(downloadId);
   if (!job || job.state !== 'done' || !job.result) return null;
   const dir = flowDownloadsDir();
   const file = path.resolve(dir, `${downloadId}.mp4`);

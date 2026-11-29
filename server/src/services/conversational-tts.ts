@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { synthesizeGoogleTts } from './google-tts.js';
 import { concatWavs, cleanScriptForTTS, TtsError } from './tts-shared.js';
-import { currentWorkspace } from './workspace.js';
+import { currentWorkspace, workspaceKey } from './workspace.js';
 
 export * from './conversational-types.js';
 import {
@@ -53,30 +53,8 @@ export function formatConversationalTurnForSpeech(text: string, speaker: string,
   // If already SSML, return as is
   if (/^\s*<speak[\s>]/i.test(cleaned)) return cleaned;
 
-  if (language === 'hi') {
-    // 1. Crisp pauses after vocatives (calling someone's name)
-    // E.g. कर्ण! वासुदेव! विक्रम... नताशा!
-    cleaned = cleaned.replace(/(कर्ण|वासुदेव|माधव|पार्थ|राजन|महाराज|प्रभु|तात|सूतपुत्र|सौमित्र|लक्ष्मण|राम|श्रीराम|सीते|दशानन|रावण|पवनपुत्र|हनुमान|अंगद|विभीषण|रघुवीर|रघुनंदन|भ्राता|प्रभो|विक्रम|नताशा|मैम|मैडम)(!|—|,|\.\.\.|…)/gu, '$1$2 <break time="180ms"/>');
-
-    // 2. Clause boundaries & natural breath breaks
-    cleaned = cleaned.replace(/(?:\.\.\.|…)\s*/gu, '... <break time="180ms"/> ');
-    cleaned = cleaned.replace(/,\s*/g, ', <break time="140ms"/> ');
-    cleaned = cleaned.replace(/—\s*/g, '— <break time="150ms"/> ');
-
-    // 3. Sentence boundaries: danda, exclamation, question mark, full stop (crisp human pacing)
-    cleaned = cleaned.replace(/([।!?\.])\s+(?!<break)/gu, '$1 <break time="220ms"/> ');
-
-    // 4. Clean up any duplicate breaks
-    cleaned = cleaned.replace(/(?:<break time="[^"]*"\/>\s*){2,}/g, '<break time="220ms"/> ');
-  } else {
-    // English conversational pauses
-    cleaned = cleaned.replace(/(?:\.\.\.|…)\s*/g, '... <break time="180ms"/> ');
-    cleaned = cleaned.replace(/([,;])\s*/g, '$1 <break time="140ms"/> ');
-    cleaned = cleaned.replace(/([.!?])\s+(?!<break)/g, '$1 <break time="220ms"/> ');
-    cleaned = cleaned.replace(/—\s*/g, '— <break time="150ms"/> ');
-  }
-
-  return `<speak>${cleaned.trim()}</speak>`;
+  // Let the voice interpret punctuation in context. Keep explicitly authored SSML above.
+  return cleaned;
 }
 
 export async function synthesizeConversationalBlock(params: {
@@ -95,7 +73,7 @@ export async function synthesizeConversationalBlock(params: {
 
   // Retrieve or create voice session
   const voiceSession = params.session
-    || (params.scriptId ? getOrCreateScriptVoiceSession(params.scriptId, {
+    || (params.scriptId ? getOrCreateScriptVoiceSession(workspaceKey(params.scriptId), {
         language: params.language,
         channelKey: params.channelKey,
         defaultVoice: params.defaultVoice,

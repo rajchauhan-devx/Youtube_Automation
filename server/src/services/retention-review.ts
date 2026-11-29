@@ -4,13 +4,15 @@ import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { z } from 'zod';
 import { runMedia } from './media-process.js';
-import { outputDir } from './workspace.js';
+import { currentWorkspace, outputDir } from './workspace.js';
 import { safeSegment, containedFile } from './paths.js';
 import { isCurrentRender } from './render-revision.js';
-import { responseHash, productionHash } from './retention.js';
-import type { RetentionReview } from './retention-types.js';
+import { responseHash, productionHash, shortUploadTitle } from './retention.js';
+import type { RetentionEdit, RetentionReview } from './retention-types.js';
 import { current as editingProject } from './editing/repository.js';
-import { atomicJson } from './accounts.js';
+import { atomicJson, getAccount } from './accounts.js';
+import { isAncientDharmaShorts } from './autopilot-settings.js';
+import { RAMAYANA_NISHANI_ID } from './ramayana-nishani.js';
 import { ReviewPending, providerRetrySeconds } from './review-retry.js';
 
 export function reviewSampleTimes(duration: number, scenes: { start: number; end: number }[], graphics: { start: number; end: number }[] = []) {
@@ -88,7 +90,19 @@ export async function reviewRenderedVideo(script: any, filename: unknown, apiKey
     process.env.GEMINI_EDIT_MODEL || process.env.EDITING_PLANNER_MODEL || 'gemini-3.6-flash';
   if (!/^gemini-[a-z0-9.-]+$/i.test(model)) throw new Error('Choose a Gemini model for final rendered review.');
   const checkpointFile = `${videoPath}.review-progress.json`;
-  const identity = responseHash(JSON.stringify(['render-review-v6', beforeHash, productionHash(script), model, sampleTimes]));
+  const { profile, accountId } = currentWorkspace();
+  const account = getAccount(accountId);
+  const openingTitle = isAncientDharmaShorts(profile, account) ? shortUploadTitle(script.retentionPlan.titles[0]) : undefined;
+  const documentary = /\bagainst the odds\b/i.test(`${account?.name ?? ''} ${account?.youtubeChannelTitle ?? ''}`);
+  const visualStory = script.retentionPlan.visualStory;
+  const directions: RetentionEdit['sceneDirections'] = script.retentionEdit?.sceneDirections || [];
+  const indexedDirections = new Map(directions.map(direction => [direction.sceneId, direction]));
+  const storyBeats = windows.flatMap((window: { start: number; end: number }, index: number) => {
+    const direction = indexedDirections.get(scenes[index].id);
+    return direction?.storyBeat ? [{ ...window, beat: direction.storyBeat, purpose: direction.purpose }] : [];
+  });
+  const openingWindow = openingTitle ? 10 : visualStory ? 30 : 0;
+  const identity = responseHash(JSON.stringify([documentary ? 'documentary-render-review-v1' : 'render-review-v8', beforeHash, productionHash(script), model, sampleTimes]));
   let saved: { identity: string; results: z.infer<typeof Review>[]; attempts: number; retryAt: number } = { identity, results: [], attempts: 0, retryAt: 0 };
   try {
     const prior = JSON.parse(fs.readFileSync(checkpointFile, 'utf8'));
@@ -102,7 +116,7 @@ export async function reviewRenderedVideo(script: any, filename: unknown, apiKey
   try {
     const instruction = { text: JSON.stringify({
       instruction: 'Review these sampled FINAL RENDER frames and mixed audio clips. Judge opening clarity, whether visuals support narration, readable non-overlapping captions when enabled, voice intelligibility, obvious accidental silence, repetitive visuals and whether the ending pays off the title. Inspect explanatory labels and diagram annotations, including edges. Clearly clipped, occluded or unreadable explanatory text or captions are blockers; cite the visible defect and timestamp. Distinguish explanatory text from incidental writing on scenery or props and intact provenance notes. Progressive spoken phrase chunks are intentional, so a caption need not contain the entire narration at once. Normal short fades are intentional; sustained unreadability is a defect. Block only concrete defects evidenced in supplied samples, including severe visual corruption, black screens, silent audio or clear promise mismatch. Do not claim to have watched unsampled parts. Return JSON {"summary":"...","findings":[{"severity":"blocker|note","category":"...","detail":"specific evidence and timestamp"}]}.',
-      title: script.retentionPlan.titles[0], viewerPromise: script.retentionPlan.viewerPromise,
+      title: openingTitle || script.retentionPlan.titles[0], viewerPromise: script.retentionPlan.viewerPromise,
       hook: script.retentionPlan.hooks[script.retentionPlan.selectedHookIndex],
       narration: script.narration, captionsEnabled: script.enableSubtitles === true, duration,
       output: { width: video.width, height: video.height, aspect: video.width > video.height ? 'landscape' : 'portrait' },
@@ -110,9 +124,20 @@ export async function reviewRenderedVideo(script: any, filename: unknown, apiKey
     }) };
     for (let batch = saved.results.length; batch < batchCount; batch++) {
       const parts: unknown[] = [instruction];
+      if (documentary) parts.push({ text: 'For Against the Odds, check whether the opening shows the narrated physical danger and its limiting condition. Check visible geography, travel direction, weather, and equipment across adjacent shots. Where the decisive action or outcome is sampled, check whether the footage explains it and preserves the reconstruction disclosure. Flag concrete, timestamped contradictions with the supplied narration or between shots. Treat uncertain historical details as notes unless the supplied evidence establishes a contradiction.' });
+      if (openingWindow && batch === 0) parts.push({ text: `Review the first ${openingWindow} seconds against the title. Check that the first shot makes the action, choice or detail clear, narration starts promptly, and the opening delivers a meaningful part of the promise. Check that enabled captions are present during spoken lines. Report a blocker for a clear, evidenced title mismatch, missing captions during sustained speech, or an opening spent entirely on unrelated setup. Treat pace and shot preference as notes when the promise is clear.` });
+      if (script.id === RAMAYANA_NISHANI_ID && batch === 0) parts.push({ text: 'This series opens on two successive close-ups, with a direct cut between matched compositions. The viewer should see one relevant object per shot. Block an obvious collage seam, an obscured object, or an opening that never shows the second close-up. Give the observed timestamp. Minor centering differences are acceptable.' });
       const first = batch * 6, last = Math.min(sampleTimes.length, (batch + 1) * 6) - 1;
       const clipStart = Math.max(0, sampleTimes[first] - 1);
-      const clipEnd = Math.min(duration, sampleTimes[last] + 2);
+      const clipEnd = Math.min(duration, Math.max(sampleTimes[last] + 2, batch === 0 ? openingWindow : 0));
+      const coveredBeats = storyBeats.filter((beat: { start: number; end: number }) => {
+        const midpoint = (beat.start + beat.end) / 2;
+        return midpoint >= clipStart && midpoint < clipEnd;
+      });
+      if (visualStory && coveredBeats.length) parts.push({ text: JSON.stringify({
+        visualApproach: visualStory.approach, storyBeats: coveredBeats,
+        instruction: 'Story beat windows use absolute video seconds. Check each visible beat against its scene purpose. Does it add a new answer or consequence, and do the picture and speech tell the same story? Treat repetition and slow pacing as notes. Flag a blocker only when the clip gives concrete evidence of a clear mismatch with the promised outcome. Do not judge unseen beats.',
+      }) });
       const clip = path.join(temporary, `review-${batch}.mp4`);
       await runMedia('ffmpeg', ['-v', 'error', '-y', '-ss', String(clipStart), '-i', videoPath,
         '-t', String(clipEnd - clipStart), '-vf', 'scale=1440:1440:force_original_aspect_ratio=decrease,fps=10',
@@ -207,6 +232,7 @@ export async function reviewRenderedVideo(script: any, filename: unknown, apiKey
     };
     if (renderFileHash(videoPath) !== beforeHash || !isCurrentRender(script.id, videoPath)) throw new Error('The render changed during review. Review the latest MP4.');
     return { ...result, status: result.findings.some(item => item.severity === 'blocker') ? 'blocked' : 'passed',
-      reviewedAt: new Date().toISOString(), videoFilename: filename, renderHash: beforeHash, productionHash: productionHash(script), duration, sampleTimes };
+      reviewedAt: new Date().toISOString(), videoFilename: filename, renderHash: beforeHash, productionHash: productionHash(script), duration, sampleTimes,
+      ...(openingTitle ? { openingTitle } : {}) };
   } finally { fs.rmSync(temporary, { recursive: true, force: true }); }
 }

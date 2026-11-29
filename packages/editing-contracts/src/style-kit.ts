@@ -288,6 +288,37 @@ export const STYLE_KITS: Record<ChannelMotionPolicyKey, StyleKit> = {
     defaultSfx: 'hud_ping',
   },
 
+  rule_zero: {
+    key: 'rule_zero',
+    name: 'Rule Zero',
+    theme: {
+      name: 'rule_zero',
+      primary: '#54BFA4',
+      accent: '#FFE600',
+      background: '#00000000',
+      text: '#FFFFFF',
+      fontFamily: "'Montserrat', 'Inter', sans-serif",
+      secondaryFont: "'JetBrains Mono', monospace",
+      lineWeight: 2,
+      radius: 6,
+    },
+    popup: {
+      primary: '#54BFA4',
+      accent: '#FFE600',
+      glow: 'rgba(240,120,53,0.5)',
+      surface: 'rgba(10,10,12,0.86)',
+      surfaceBorder: 'rgba(240,120,53,0.8)',
+      text: '#FFFFFF',
+      muted: '#D4D4D8',
+      badge: '#54BFA4',
+      cardStyle: 'glass',
+    },
+    motionTemplates: DOC_TEMPLATES,
+    popupShapes: ['circle_medallion', 'museum_glass_card', 'metric_counter', 'mystery_hook'],
+    sfxPalette: ['whoosh', 'camera_click', 'bubble_pop', 'crystal_ting', 'paper_slide', 'none'],
+    energy: 'balanced',
+    defaultSfx: 'none',
+  },
   documentary_standard: {
     key: 'documentary_standard',
     name: 'Documentary Standard',
@@ -794,6 +825,7 @@ export const PROFILE_FIXED_TEMPLATES: Record<ChannelMotionPolicyKey, readonly Fi
     },
   ],
 
+  rule_zero: [],
   documentary_standard: [
     {
       id: 'highlighter',

@@ -4,6 +4,10 @@ import { store } from './store.js';
 import { currentWorkspace } from './workspace.js';
 import { graphicsRenderRevision } from './render-graphics.js';
 
+export function readRenderMetadata(file: string): { resolution?: string; duration?: number; revision?: string } {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { return {}; }
+}
+
 export function renderRevision(scriptId: string): string | undefined {
   const script = store.getById<any>('scripts', scriptId);
   if (!script || (script.enableSubtitles === undefined && !script.presenter && !script?.scenePlan && !script.editingProjectId)) return undefined;
@@ -22,5 +26,5 @@ export function renderRevision(scriptId: string): string | undefined {
 export function isCurrentRender(scriptId: string, videoPath: string): boolean {
   const revision = renderRevision(scriptId);
   if (!revision) return true; // Existing Shorts and legacy files keep their existing behavior.
-  try { return JSON.parse(fs.readFileSync(`${videoPath}.json`, 'utf8')).revision === revision; } catch { return false; }
+  return readRenderMetadata(`${videoPath}.json`).revision === revision;
 }

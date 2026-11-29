@@ -2,9 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { chat, getGeminiApiKey } from './gemini.js';
+import { generatedDir } from './workspace.js';
 import { store } from './store.js';
 
 export interface VisionQAResult {
+  status?: 'passed' | 'failed' | 'unavailable';
   pass: boolean;
   has_text_artifact: boolean;
   is_collage_or_split_panel: boolean;
@@ -22,14 +24,13 @@ export const VisionQASchema = z.object({
   reason: z.string().default(''),
 });
 
-const SYSTEM_VISION_QA_PROMPT = `You are a strict, meticulous visual quality assurance auditor for YouTube animated and mythological videos.
-Inspect the provided image keyframe against the scene description and mythological era guidelines.
+const SYSTEM_VISION_QA_PROMPT = `Inspect the supplied image against the specified characters, period, location, visual style and story action. Different channels use live action, documentary reconstruction, 2D fiction or technical cutaways. Use the brief for this particular shot.
 
 Evaluate these 4 critical failure modes:
-1. has_text_artifact: Are there any on-screen words, English/Hindi lettering, watermarks, UI badges, logos, or random AI typography gibberish in the frame? (true if any text is visible)
-2. is_collage_or_split_panel: Is the image accidentally a comic collage, split-screen, 2x2 grid, or multi-panel composition instead of one single unified cinematic camera shot? (true if multiple panels/splits)
-3. has_modern_anachronism: Does the ancient/mythological scene contain modern items (modern clothing, watches, sunglasses, metal tripods, electricity cables, asphalt roads, modern motorboats)?
-4. character_or_lore_mismatch: Does the character depiction violate sacred lore? (e.g. Lord Rama depicted with Krishna's peacock feather, divine vanara kings depicted as ordinary zoo monkeys/gorillas, modern human faces).
+1. has_text_artifact: Is there unintended lettering, a watermark, UI badge, or illegible text? Allow legible labels or signs explicitly requested in the brief.
+2. is_collage_or_split_panel: Has the generator accidentally combined pictures or panels? Allow cutaways and comparisons explicitly requested in the shot direction.
+3. has_modern_anachronism: Is something visibly out of period for this particular setting? Modern objects are expected in a contemporary setting.
+4. character_or_lore_mismatch: Are identities, wardrobe, objects, or the depicted action inconsistent with the brief? For mythological episodes check specific identifying features. For a mechanical cutaway check visible components against the described mechanism.
 
 Output strict JSON:
 {
@@ -54,7 +55,9 @@ export async function checkSceneVisualQA(options: {
 }): Promise<VisionQAResult> {
   const { imagePath, sceneDescription, eraSetting, characterNames, signal } = options;
 
-  if (!fs.existsSync(imagePath)) {
+  const root = generatedDir();
+  const relative = fs.existsSync(imagePath) && fs.existsSync(root) ? path.relative(fs.realpathSync(root), fs.realpathSync(imagePath)) : '..';
+  if (relative.startsWith('..') || path.isAbsolute(relative) || !/\.(png|jpe?g)$/i.test(imagePath)) {
     return {
       pass: false,
       has_text_artifact: false,
@@ -65,17 +68,16 @@ export async function checkSceneVisualQA(options: {
     };
   }
 
+  if (!fs.statSync(imagePath).isFile() || fs.statSync(imagePath).size > 24 * 1024 * 1024) throw new Error('Provide a generated image under 24 MB.');
   const resolvedApiKey = options.apiKey || getGeminiApiKey();
-  if (!resolvedApiKey) {
-    // Graceful offline fallback: pass if file exists and has valid size
-    const stats = fs.statSync(imagePath);
+  if (!resolvedApiKey && process.env.GEMINI_USE_ADC !== 'true') {
     return {
-      pass: stats.size > 5000,
+      pass: false, status: 'unavailable',
       has_text_artifact: false,
       is_collage_or_split_panel: false,
       has_modern_anachronism: false,
       character_or_lore_mismatch: false,
-      reason: stats.size > 5000 ? 'Offline check passed (valid image size)' : 'Image file is suspiciously small or empty',
+      reason: 'Visual reviewer unavailable. Inspect the generated asset locally.',
     };
   }
 
@@ -83,11 +85,11 @@ export async function checkSceneVisualQA(options: {
     const fileBytes = fs.readFileSync(imagePath);
     const mimeType = imagePath.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
     const base64Data = fileBytes.toString('base64');
-    const imageUri = `data:${mimeType};base64,${base64Data}`;
+
 
     const promptText = `Scene Description: "${sceneDescription}"
-Era Setting: "${eraSetting || 'Ancient Indian Vedic / Epics period'}"
-Characters: "${(characterNames || []).join(', ') || 'Mythological figures'}"
+Era Setting: "${eraSetting || 'Infer period and genre from the supplied scene'}"
+Characters: "${(characterNames || []).join(', ') || 'As described in the scene'}"
 
 Analyze this keyframe thoroughly and return only the JSON schema result.`;
 
@@ -111,25 +113,27 @@ Analyze this keyframe thoroughly and return only the JSON schema result.`;
         {
           role: 'user',
           content: promptText,
-          image_url: imageUri,
-        } as any,
+          inlineData: { mimeType, data: base64Data },
+        },
       ],
       signal,
     });
 
     const content = response.choices?.[0]?.message?.content || '{}';
     const parsed = JSON.parse(content);
-    return VisionQASchema.parse(parsed);
+    const result = VisionQASchema.parse(parsed);
+    const pass = result.pass && !result.has_text_artifact && !result.is_collage_or_split_panel && !result.has_modern_anachronism && !result.character_or_lore_mismatch;
+    return { ...result, pass, status: pass ? 'passed' : 'failed' };
   } catch (error) {
-    console.warn(`[Vision QA] Warning during visual evaluation of ${path.basename(imagePath)}:`, error);
-    // If vision API call fails or times out, don't crash rendering, return provisional pass with warning
+    console.warn(`[Vision QA] Visual review unavailable for ${path.basename(imagePath)}.`);
+    signal?.throwIfAborted();
     return {
-      pass: true,
+      pass: false, status: 'unavailable',
       has_text_artifact: false,
       is_collage_or_split_panel: false,
       has_modern_anachronism: false,
       character_or_lore_mismatch: false,
-      reason: `Vision QA provisional pass (model check bypassed or timed out: ${error instanceof Error ? error.message : String(error)})`,
+      reason: 'Visual review unavailable. Check the model connection or inspect the generated asset locally.',
     };
   }
 }
@@ -153,7 +157,7 @@ export async function auditScriptVisualsQA(options: {
     signal?.throwIfAborted();
     const imgPath = imagePaths[i];
     const scene = scenes[i] || {};
-    const description = scene.imagePrompt || scene.videoPrompt || scene.narration || `Scene ${i + 1}`;
+    const description = [scene.narration, scene.imagePrompt, scene.videoPrompt].filter(Boolean).join('\n') || `Scene ${i + 1}`;
 
     const res = await checkSceneVisualQA({
       imagePath: imgPath,

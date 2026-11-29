@@ -1,0 +1,8 @@
+# Operating the local YouTube studio
+
+When the user asks to start the project or make a Short, operate the local app on their behalf. Read .agents/skills/produce-short/SKILL.md. Use the selected desktop model for editorial decisions. The app owns generation, saved assets, editing and export. A request to generate produces a local draft. Publishing requires a separate instruction.
+
+A request like “Ancient Dharma, script ‘Why Yudhishthira chose Nakula’. Start generation.” starts a supervised production. Open the studio as needed and find the named script in the requested profile. Take responsibility for script editing, the rough preview, individual shot approval, and final MP4 review. Make script improvements in the episode draft and honor any instruction to keep wording exact. Use saved profile settings. Fix recoverable problems and continue without waiting for routine approval. Spend motion credits only after the rough preview passes, and replace only assets with a material defect. Return the verified local MP4 or report the specific blocker and where to resume. Follow the review and repair steps in the production skill.
+
+For a saved Long Video script, use the app's Long Video workspace and landscape production workflow. Verify the opening and title promise, chapter progression, chapter-to-chapter continuity, narration, and payoff on the exported cut. Prepare and inspect the separate 16:9 thumbnail in YouTube Export. An authorized YouTube upload must include checking that the thumbnail was applied. Return the local MP4 and thumbnail preview for a draft request.
+

@@ -1,4 +1,4 @@
-import { GOOGLE_TTS_REVISION, synthesizeGoogleTts } from './google-tts.js';
+import { GOOGLE_TTS_REVISION } from './google-tts.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -24,7 +24,7 @@ import {
 
 export const planHash = (plan: ScenePlan) => createHash('sha256').update(JSON.stringify(validateScenePlan(plan))).digest('hex');
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-type VoiceOptions = Omit<Parameters<typeof generateTTS>[0], 'text'>;
+type VoiceOptions = Omit<Parameters<typeof generateTTS>[0], 'text'> & {cast?: Record<string,string>};
 interface Job { status: 'running' | 'done' | 'error'; completed: number; total: number; error?: string; result?: any; controller: AbortController; finished: Promise<void> }
 const jobs = new Map<string, Job>();
 export const narrationBusy = () => [...jobs.values()].some(job => job.status === 'running');
@@ -50,6 +50,11 @@ export function assertNarrationCurrent(script: any, audioFilename: string): Narr
   if (sync.planHash !== planHash(plan) || normalizeNarration(script.narration || '') !== normalizeNarration(spokenText(plan))) throw new Error('The scene plan or narration changed. Regenerate synchronized narration.');
   const audio = containedFile(generatedDir(), script.id, audioFilename);
   if (!fs.existsSync(audio) || createHash('sha256').update(fs.readFileSync(audio)).digest('hex') !== sync.audioHash) throw new Error('The narration audio changed. Regenerate synchronized narration.');
+  const wordFile = audio + '.words.json';
+  if (fs.existsSync(wordFile)) {
+    const measured = JSON.parse(fs.readFileSync(wordFile, 'utf8'));
+    if (measured.audioHash === sync.audioHash) sync.sceneWordStarts = measured.sceneWordStarts;
+  }
   return sync;
 }
 
@@ -71,10 +76,10 @@ export async function assembleNarration(plan: ScenePlan, options: VoiceOptions, 
   fs.writeFileSync(raw, Buffer.alloc(0));
 
   const script = store.getById<any>('scripts', options.scriptId);
-  const isConv = isConversationalScript(script) || options.conversational === true;
+  const isConv = options.conversational ?? isConversationalScript(script);
   const channelKey = resolveChannelKey(currentWorkspace().accountId);
   const allTurns: DialogueTurn[] = [];
-  const voiceSession = getOrCreateScriptVoiceSession(options.scriptId, {
+  const voiceSession = getOrCreateScriptVoiceSession(workspaceKey(options.scriptId), {
     language: options.language,
     channelKey,
     defaultVoice: options.voice,
@@ -104,63 +109,13 @@ export async function assembleNarration(plan: ScenePlan, options: VoiceOptions, 
             }
           } catch {}
         }
-        if (!videoFile && fs.existsSync(dir)) {
-          const candidates = fs.readdirSync(dir).filter(f => (f.startsWith(`import_${i}_`) || f.startsWith(`scene-${i}.`)) && f.endsWith('.mp4'));
-          for (const cand of candidates) {
-            const resolved = path.join(dir, cand);
-            if (await probeHasAudio(resolved)) {
-              videoFile = resolved;
-              break;
-            }
-          }
+        if (!videoFile && !imgItem && fs.existsSync(dir)) {
+          // Legacy imports may predate persisted generatedImages entries.
+          const candidates = fs.readdirSync(dir).filter(name => name.startsWith(`import_${i}_`) && !name.includes('_auto_fallback_') && name.endsWith('.mp4'));
+          if (candidates.length === 1 && await probeHasAudio(path.join(dir, candidates[0]))) videoFile = path.join(dir, candidates[0]);
         }
         const tempPcm = containedFile(cache, `flow-scene-${i}-${runId}.pcm`);
-        if (!videoFile) {
-          // Graceful Self-Healing Fallback: If Flow video is missing (e.g. credit exhaustion or Flow error),
-          // synthesize speech with Google Chirp 3 HD character voice and create an animated clip from the scene keyframe
-          try {
-            const rawSpoken = sceneText.replace(/^\s*\[[^\]]+\]\s*[:—–-]?\s*/, '').replace(/^[\"'\s]+|[\"'\s]+$/g, '').trim();
-            const charCast = isConv ? voiceSession.getVoice(sceneSpeaker || 'Character') : undefined;
-            const ttsAudio = await synthesizeGoogleTts(rawSpoken, charCast?.voiceId || 'hi-IN-Chirp3-HD-Fenrir', options.language as 'en' | 'hi', charCast?.speed || 1.0);
-            const tempWav = containedFile(cache, `flow-fallback-${i}-${runId}.wav`);
-            fs.writeFileSync(tempWav, ttsAudio);
-
-            let imageSource: string | null = null;
-            if (imgItem?.url) {
-              const resImg = resolveInputPath(imgItem.url, options.scriptId);
-              if (fs.existsSync(resImg) && (resImg.endsWith('.png') || resImg.endsWith('.jpg'))) imageSource = resImg;
-            }
-            if (!imageSource && fs.existsSync(dir)) {
-              const imgCand = fs.readdirSync(dir).find(f => (f.startsWith(`image-${String(i).padStart(2, '0')}-`) || f.startsWith(`image-${i}-`)) && (f.endsWith('.png') || f.endsWith('.jpg')));
-              if (imgCand) imageSource = path.join(dir, imgCand);
-            }
-
-            if (imageSource) {
-              const fallbackMp4 = containedFile(dir, `import_${i}_auto_fallback_${runId.slice(0, 8)}.mp4`);
-              await runMedia('ffmpeg', [
-                '-v', 'error', '-y',
-                '-loop', '1', '-i', imageSource,
-                '-i', tempWav,
-                '-filter_complex', '[0:v]scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,format=yuv420p[v];[1:a]apad=whole_dur=7.93,volume=1.0[a]',
-                '-map', '[v]', '-map', '[a]',
-                '-c:v', 'libx264', '-preset', 'fast', '-crf', '20',
-                '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2',
-                '-t', '7.93', '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
-                fallbackMp4
-              ], signal);
-              fs.rmSync(tempWav, { force: true });
-              if (fs.existsSync(fallbackMp4) && (await probeHasAudio(fallbackMp4))) {
-                videoFile = fallbackMp4;
-              }
-            } else {
-              await runMedia('ffmpeg', ['-v', 'error', '-y', '-i', tempWav, '-vn', '-ac', '1', '-ar', '48000', '-c:a', 'pcm_s16le', '-f', 's16le', tempPcm], signal);
-              fs.rmSync(tempWav, { force: true });
-            }
-          } catch (fallbackErr) {
-            console.warn(`[Flow Audio] Auto fallback for scene ${i + 1} failed:`, fallbackErr);
-          }
-        }
-        if (!videoFile && !fs.existsSync(tempPcm)) {
+        if (!videoFile || path.basename(videoFile).includes('_auto_fallback_')) {
           throw new Error(`Scene ${i + 1} (${scene.id}) has no Google Flow video clip with audio. Generate or import your Google Flow video clips in the Media tab first.`);
         }
 
@@ -172,13 +127,6 @@ export async function assembleNarration(plan: ScenePlan, options: VoiceOptions, 
           let bytes = fs.readFileSync(tempPcm);
           if (bytes.length < 3200 || bytes.length % 2 !== 0) {
             throw new Error(`Scene ${scene.id} video audio is too short or invalid.`);
-          }
-          if (i === plan.scenes.length - 1) {
-            // Append a 1.0s clean silent tail buffer to the final scene
-            // so concluding words reverberate cleanly and are never cut off prematurely
-            const tailSamples = Math.round(48000 * 1.0);
-            const tailBuffer = Buffer.alloc(tailSamples * 2);
-            bytes = Buffer.concat([bytes, tailBuffer]);
           }
           const startSample = sync.totalSamples;
           const sceneSamples = bytes.length / 2;
@@ -204,8 +152,20 @@ export async function assembleNarration(plan: ScenePlan, options: VoiceOptions, 
         progress(sync.scenes.length);
         continue;
       }
-      const key = hash({ version: 4, provider: ttsProviderName(provider),
-        voiceId: cast?.voiceId,
+      // Continue a single spoken sentence across picture cuts. Bound the provider request size.
+      const group = [scene];
+      while (!isConv && i + 1 < plan.scenes.length && !/[।.!?…]["'”’)]*$/u.test(sceneText.trim())) {
+        const next = plan.scenes[i + 1];
+        if (Buffer.byteLength(sceneText + ' ' + next.narration) > 4000) break;
+        group.push(next);
+        sceneText += ' ' + next.narration;
+        i++;
+      }
+      const providerCast = options.cast || script?.autoPilotSettings?.voice?.cast;
+      const assignedVoice = isConv && provider !== 'google' && sceneSpeaker && Object.hasOwn(providerCast || {},sceneSpeaker)
+        ? providerCast[sceneSpeaker] : options.voice;
+      const key = hash({ version: 6, provider: ttsProviderName(provider),
+        voiceId: provider === 'google' ? cast?.voiceId : assignedVoice,
         synthesis: provider === 'google' ? GOOGLE_TTS_REVISION : undefined,
         options, text: sceneText, speaker: sceneSpeaker, conversational: isConv });
       const pcm = containedFile(cache, `${key}.pcm`);
@@ -219,6 +179,8 @@ export async function assembleNarration(plan: ScenePlan, options: VoiceOptions, 
         const audio = await synthesize({
           ...options,
           text: sceneText,
+          voice: assignedVoice,
+          masterAfterAssembly: true,
           conversational: isConv,
           speaker: sceneSpeaker,
           scriptId: options.scriptId,
@@ -238,14 +200,21 @@ export async function assembleNarration(plan: ScenePlan, options: VoiceOptions, 
       // Planned durations describe source assets, never the length of spoken audio.
       const bytes = fs.readFileSync(pcm);
       const startSample = sync.totalSamples;
-      // Natural 350ms acoustic breath pause between scene narration cuts in conversational multi-speaker episodes
-      const pauseSamples = isConv ? Math.round(48000 * 0.35) : 0;
-      const pauseBuffer = pauseSamples > 0 ? Buffer.alloc(pauseSamples * 2) : Buffer.alloc(0);
-      const sceneSamples = (bytes.length / 2) + pauseSamples;
+      const sceneSamples = bytes.length / 2;
       sync.totalSamples += sceneSamples;
       if (sync.totalSamples > 48000 * maxDurationSeconds) throw new Error(`Episode exceeds its ${maxDurationSeconds / 60}-minute maximum at scene ${scene.id}. Shorten the scene plan and generate again. No speech was cut.`);
-      sync.scenes.push({ sceneId: scene.id, startSample, endSample: sync.totalSamples });
-      fs.appendFileSync(raw, pauseSamples > 0 ? Buffer.concat([bytes, pauseBuffer]) : bytes);
+      // Internal picture cuts are estimated by word count. The full take remains sample-exact.
+      const weights = group.map(shot => shot.narration.trim().split(/\s+/u).length);
+      const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+      let cumulative = 0;
+      let cursor = startSample;
+      for (const [index, shot] of group.entries()) {
+        cumulative += weights[index];
+        const endSample = startSample + Math.round(sceneSamples * cumulative / totalWeight);
+        sync.scenes.push({ sceneId: shot.id, startSample: cursor, endSample });
+        cursor = endSample;
+      }
+      fs.appendFileSync(raw, bytes);
 
       if (isConv) {
         const startSec = startSample / 48000;
@@ -255,8 +224,8 @@ export async function assembleNarration(plan: ScenePlan, options: VoiceOptions, 
         allTurns.push({
           speaker: effectiveSpeaker,
           text: sceneText.replace(/^\s*\[[^\]]+\]\s*[:—–-]\s*/, '').trim(),
-          voiceId: cast.voiceId,
-          speed: cast.speed,
+          voiceId: provider === 'google' ? cast.voiceId : assignedVoice,
+          speed: provider === 'google' ? cast.speed : options.speed,
           startSec,
           endSec: startSec + durationSec,
           durationSec,

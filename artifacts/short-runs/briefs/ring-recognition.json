@@ -1,0 +1,104 @@
+{
+  "accountId": "default",
+  "templateId": "shorts_images_videos",
+  "runId": "ring-recognition",
+  "voiceMode": "solo",
+  "voice": {
+    "provider": "google",
+    "speed": 1
+  },
+  "duration": 66,
+  "narration": "अशोक वाटिका में सीता के सामने एक छोटी सी अंगूठी रखी गई। इसे लाने वाले हनुमान थे। लेकिन सीता उन्हें पहचानती कैसे?\nवो लंका में थीं। राम समुद्र के उस पार थे। और सामने खड़ा यह वानर पहली बार उनसे बात कर रहा था।\nकिसी अनजान की ज़ुबान से राम का नाम सुन लेना एक बात थी। उस पर अपना विश्वास रख देना दूसरी।\nहनुमान ने राम का संदेश सुनाया। फिर उनकी दी हुई अंगूठी सीता के सामने रखी, जिस पर राम का नाम अंकित था।\nज़रा सोचिए, उस अंगूठी ने क्या बदल दिया। कुछ पल पहले तक राम की खबर सिर्फ़ एक आवाज़ थी।\nअब उनके हाथ में ऐसी चीज़ थी जो राम के पास से चली थी और लंका तक पहुँची थी।\nसीता ने उसे पहचान लिया। वाल्मीकि के वर्णन में उस क्षण उन्हें ऐसा हर्ष हुआ, मानो राम स्वयं सामने हों।\nलेकिन हनुमान को खाली हाथ वापस भी तो नहीं जाना था। अब पहचान की निशानी देने की बारी सीता की थी।\nउन्होंने अपनी चूड़ामणि हनुमान को दी, ताकि राम तक उनके मिलने की खबर पहुँच सके।\nएक अंगूठी राम से सीता तक आई। एक चूड़ामणि सीता से राम की ओर चली। दोनों के बीच अब भी वही समुद्र था।",
+  "scenePlan": {
+    "version": 1,
+    "title": "सीता ने हनुमान पर भरोसा कैसे किया?",
+    "thumbnailPrompt": "Vertical 9:16 live-action ancient Indian epic film still, physically plausible locations, natural light and weathered cotton. No overlay, text, counter, typography or collage. Sita wears a plain ochre sari and has a long black braid. Hanuman is a noble tawny vanara in russet cotton. Macro of a simple ancient gold signet ring laid on an ashoka leaf, long edge glow, Sita’s russet cotton sleeve and Hanuman’s furry hand very soft in background. Finger releases the ring.",
+    "scenes": [
+      {
+        "id": "shot1",
+        "chapter": "Story",
+        "role": "story",
+        "mediaType": "video",
+        "narration": "अशोक वाटिका में सीता के सामने एक छोटी सी अंगूठी रखी गई। इसे लाने वाले हनुमान थे। लेकिन सीता उन्हें पहचानती कैसे?",
+        "imagePrompt": "Vertical 9:16 live-action ancient Indian epic film still, physically plausible locations, natural light and weathered cotton. No overlay, text, counter, typography or collage. Sita wears a plain ochre sari and has a long black braid. Hanuman is a noble tawny vanara in russet cotton. Macro of a simple ancient gold signet ring laid on an ashoka leaf, long edge glow, Sita’s russet cotton sleeve and Hanuman’s furry hand very soft in background. Finger releases the ring.",
+        "videoPrompt": "Macro of a simple ancient gold signet ring laid on an ashoka leaf, long edge glow, Sita’s russet cotton sleeve and Hanuman’s furry hand very soft in background. Finger releases the ring. Preserve cast, identity and natural texture from reference. Single continuous live-action shot. No text or numbers. No spoken dialogue."
+      },
+      {
+        "id": "shot2",
+        "chapter": "Story",
+        "role": "story",
+        "mediaType": "image",
+        "narration": "वो लंका में थीं। राम समुद्र के उस पार थे। और सामने खड़ा यह वानर पहली बार उनसे बात कर रहा था।",
+        "imagePrompt": "Vertical 9:16 live-action ancient Indian epic film still, physically plausible locations, natural light and weathered cotton. No overlay, text, counter, typography or collage. Sita wears a plain ochre sari and has a long black braid. Hanuman is a noble tawny vanara in russet cotton. Indian woman Sita, brown eyes, long black braid, plain weathered ochre sari, seated alone under an ashoka tree in a walled garden. Quiet wide frame."
+      },
+      {
+        "id": "shot3",
+        "chapter": "Story",
+        "role": "story",
+        "mediaType": "video",
+        "narration": "किसी अनजान की ज़ुबान से राम का नाम सुन लेना एक बात थी। उस पर अपना विश्वास रख देना दूसरी।",
+        "imagePrompt": "Vertical 9:16 live-action ancient Indian epic film still, physically plausible locations, natural light and weathered cotton. No overlay, text, counter, typography or collage. Sita wears a plain ochre sari and has a long black braid. Hanuman is a noble tawny vanara in russet cotton. A respectful noble small vanara with tawny fur, natural macaque muzzle and russet cloth speaks from a low branch at a distance from Sita. He lowers his open hands.",
+        "videoPrompt": "A respectful noble small vanara with tawny fur, natural macaque muzzle and russet cloth speaks from a low branch at a distance from Sita. He lowers his open hands. Preserve cast, identity and natural texture from reference. Single continuous live-action shot. No text or numbers. No spoken dialogue."
+      },
+      {
+        "id": "shot4",
+        "chapter": "Story",
+        "role": "story",
+        "mediaType": "image",
+        "narration": "हनुमान ने राम का संदेश सुनाया। फिर उनकी दी हुई अंगूठी सीता के सामने रखी, जिस पर राम का नाम अंकित था।",
+        "imagePrompt": "Vertical 9:16 live-action ancient Indian epic film still, physically plausible locations, natural light and weathered cotton. No overlay, text, counter, typography or collage. Sita wears a plain ochre sari and has a long black braid. Hanuman is a noble tawny vanara in russet cotton. Close still on weathered ring resting on Hanuman’s open palm before Sita. Show side profile of signet with its engraved face turned away from camera."
+      },
+      {
+        "id": "shot5",
+        "chapter": "Story",
+        "role": "story",
+        "mediaType": "video",
+        "narration": "ज़रा सोचिए, उस अंगूठी ने क्या बदल दिया। कुछ पल पहले तक राम की खबर सिर्फ़ एक आवाज़ थी।",
+        "imagePrompt": "Vertical 9:16 live-action ancient Indian epic film still, physically plausible locations, natural light and weathered cotton. No overlay, text, counter, typography or collage. Sita wears a plain ochre sari and has a long black braid. Hanuman is a noble tawny vanara in russet cotton. Sita in the same ochre sari, seated in shade. Her guarded eyes move slowly from the vanara toward something below camera. Single performance, no sudden gesture.",
+        "videoPrompt": "Sita in the same ochre sari, seated in shade. Her guarded eyes move slowly from the vanara toward something below camera. Single performance, no sudden gesture. Preserve cast, identity and natural texture from reference. Single continuous live-action shot. No text or numbers. No spoken dialogue."
+      },
+      {
+        "id": "shot6",
+        "chapter": "Story",
+        "role": "story",
+        "mediaType": "image",
+        "narration": "अब उनके हाथ में ऐसी चीज़ थी जो राम के पास से चली थी और लंका तक पहुँची थी।",
+        "imagePrompt": "Vertical 9:16 live-action ancient Indian epic film still, physically plausible locations, natural light and weathered cotton. No overlay, text, counter, typography or collage. Sita wears a plain ochre sari and has a long black braid. Hanuman is a noble tawny vanara in russet cotton. Sita’s thumb and forefinger hold the gold ring against the bright distant horizon. Detailed ordinary human hand."
+      },
+      {
+        "id": "shot7",
+        "chapter": "Story",
+        "role": "story",
+        "mediaType": "video",
+        "narration": "सीता ने उसे पहचान लिया। वाल्मीकि के वर्णन में उस क्षण उन्हें ऐसा हर्ष हुआ, मानो राम स्वयं सामने हों।",
+        "imagePrompt": "Vertical 9:16 live-action ancient Indian epic film still, physically plausible locations, natural light and weathered cotton. No overlay, text, counter, typography or collage. Sita wears a plain ochre sari and has a long black braid. Hanuman is a noble tawny vanara in russet cotton. Close soft side light on Sita’s face, her chin drops and her expression softens into a small smile while holding ring. No glow.",
+        "videoPrompt": "Close soft side light on Sita’s face, her chin drops and her expression softens into a small smile while holding ring. No glow. Preserve cast, identity and natural texture from reference. Single continuous live-action shot. No text or numbers. No spoken dialogue."
+      },
+      {
+        "id": "shot8",
+        "chapter": "Story",
+        "role": "story",
+        "mediaType": "image",
+        "narration": "लेकिन हनुमान को खाली हाथ वापस भी तो नहीं जाना था। अब पहचान की निशानी देने की बारी सीता की थी।",
+        "imagePrompt": "Vertical 9:16 live-action ancient Indian epic film still, physically plausible locations, natural light and weathered cotton. No overlay, text, counter, typography or collage. Sita wears a plain ochre sari and has a long black braid. Hanuman is a noble tawny vanara in russet cotton. An old-fashioned small gold hair ornament set with a single red jewel partly wrapped in fine woven cotton in Sita’s lap. A distinct pointed floral shape, no circular band."
+      },
+      {
+        "id": "shot9",
+        "chapter": "Story",
+        "role": "story",
+        "mediaType": "video",
+        "narration": "उन्होंने अपनी चूड़ामणि हनुमान को दी, ताकि राम तक उनके मिलने की खबर पहुँच सके।",
+        "imagePrompt": "Vertical 9:16 live-action ancient Indian epic film still, physically plausible locations, natural light and weathered cotton. No overlay, text, counter, typography or collage. Sita wears a plain ochre sari and has a long black braid. Hanuman is a noble tawny vanara in russet cotton. Over the shoulder of Sita as she places the wrapped red hair jewel in Hanuman’s hands. A single quiet transfer.",
+        "videoPrompt": "Over the shoulder of Sita as she places the wrapped red hair jewel in Hanuman’s hands. A single quiet transfer. Preserve cast, identity and natural texture from reference. Single continuous live-action shot. No text or numbers. No spoken dialogue."
+      },
+      {
+        "id": "shot10",
+        "chapter": "Story",
+        "role": "story",
+        "mediaType": "image",
+        "narration": "एक अंगूठी राम से सीता तक आई। एक चूड़ामणि सीता से राम की ओर चली। दोनों के बीच अब भी वही समुद्र था।",
+        "imagePrompt": "Vertical 9:16 live-action ancient Indian epic film still, physically plausible locations, natural light and weathered cotton. No overlay, text, counter, typography or collage. Sita wears a plain ochre sari and has a long black braid. Hanuman is a noble tawny vanara in russet cotton. From a high ridge at dawn, the ocean fills frame and Hanuman in russet cloth looks toward the distant mainland carrying the cloth-wrapped jewel."
+      }
+    ]
+  }
+}

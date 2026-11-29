@@ -1,14 +1,8 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import puppeteer from 'puppeteer';
-
-const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tubeflow-opening-review-'));
-const openingFixture = path.join(fixtureDir, 'opening.mp4');
-execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=navy:s=90x160:d=12', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', openingFixture]);
 
 const account = { id: 'default', name: 'Ancient Dharma', youtubeChannelTitle: 'Ancient Dharma', avatar: 'AD', color: '#3b82f6' };
 let script = { id: 'autopilot-test', name: 'Ancient Dharma template', status: 'draft', lastUsed: 'Never', locked: false,
@@ -19,7 +13,9 @@ const productionCalls = [];
 const plan = { version: 1, topic: 'Why Hanuman forgot his strength', createdAt: '2026-10-19T12:00:00Z',
   hooks: [0, 1, 2].map(i => ({ openingLine: `Opening ${i + 1}`, openingVisual: 'A forest', curiosity: 'Why?', payoff: 'Strength rediscovered', reason: 'Clear and relevant' })),
   selectedHookIndex: 1, viewerPromise: 'Explain the traditional story.', structure: 'Question → story → insight',
-  titles: ['Hanuman’s forgotten strength', 'A forgotten power', 'Remembering strength'], thumbnailConcept: 'Hanuman beside the ocean',
+  targetDuration: 35, titles: ['Hanuman’s forgotten strength #Shorts', 'A forgotten power', 'Remembering strength'], thumbnailConcept: 'Hanuman beside the ocean',
+  visualStory: { approach: 'action-and-reaction', firstAnswer: { discovery: 'Jambavan steps forward.', visual: 'Hanuman turns to listen.' },
+    turns: [{ discovery: 'Hanuman remembers his strength.', visual: 'His expression changes.' }], payoff: { discovery: 'Hanuman is ready to act.', visual: 'He rises and faces the ocean.' } },
   description: 'A traditional story.', tags: ['dharma'], musicMood: 'calm', memoryEvidence: 'No sampled history yet.' };
 const scenePlan = { version: 1, title: 'Hanuman', thumbnailPrompt: 'A traditional scene', scenes: [{ id: 'scene_1', chapter: 'Opening', role: 'story', mediaType: 'image', imagePrompt: 'A traditional scene in a forest.', narration: 'Hanuman rediscovered his strength.' }] };
 const edit = { sourceHash: 'fixture', plan: scenePlan, notes: ['Removed unnecessary setup.'], sceneDirections: [{ sceneId: 'scene_1', purpose: 'Discovery', motion: 'hold', transition: 'cut' }], editedAt: '2026-10-19T12:00:00Z' };
@@ -60,7 +56,7 @@ app.use('/api/accounts/default/profiles/shorts', (req, res) => {
   if (req.path === '/retention/edit') { productionCalls.push('edit'); if (failEdit) return res.status(422).json({ error: 'Story edit unavailable for test.' }); script.retentionEdit = edit; return res.json({ edit }); }
   if (req.path === '/retention/review') {
     productionCalls.push('review');
-    const review = { videoFilename: req.body.videoFilename, status: blockReview ? 'blocked' : 'passed', summary: blockReview ? 'Narration is inaudible at the opening.' : 'Opening and ending samples fulfill the promise.', findings: blockReview ? [{ severity: 'blocker', category: 'audio', detail: 'Voice is inaudible.' }] : [], duration: 60, sampleTimes: [0, 1.5, 4, 30, 59] };
+    const review = { openingTitle: plan.titles[0], videoFilename: req.body.videoFilename, status: blockReview ? 'blocked' : 'passed', summary: blockReview ? 'Narration is inaudible at the opening.' : 'Opening and ending samples fulfill the promise.', findings: blockReview ? [{ severity: 'blocker', category: 'audio', detail: 'Voice is inaudible.' }] : [], duration: 60, sampleTimes: [0, 1.5, 4, 30, 59] };
     script.retentionReview = review; return res.json({ review });
   }
   if (req.path === '/llm/autopilot-topic') {
@@ -101,9 +97,8 @@ app.use('/api/accounts/default/profiles/shorts', (req, res) => {
   if (req.path === '/tts/generate') { audioCalls++; return failAudio ? res.status(422).json({ error: 'Narration unavailable for test.' }) : res.json({ publicUrl: '/fixture.wav', filename: 'fixture.wav', voice: 'builtin' }); }
   if (req.path === '/tts/long/start') { audioCalls++; return res.json({ ok: true }); }
   if (req.path === '/tts/long/status/autopilot-test') return res.json({ status: 'done', result: { url: '/fixture.wav', filename: 'fixture.wav', voice: 'builtin', language: 'en' } });
-  if (req.path === '/render/start') { renderCalls++; return failRender ? res.status(422).json({ error: 'Render unavailable for test.' }) : res.json({ ok: true }); }
+  if (req.path === '/render/start') { assert.equal(req.body.duration, 35); renderCalls++; return failRender ? res.status(422).json({ error: 'Render unavailable for test.' }) : res.json({ ok: true }); }
   if (req.path === '/render/status/autopilot-test') return res.json({ status: 'done', videos: [{ url: '/api/accounts/default/profiles/shorts/render/file/autopilot-test/final.mp4', filename: 'final.mp4' }] });
-  if (req.path === '/render/file/autopilot-test/final.mp4') return res.sendFile(openingFixture);
   if (req.path === '/youtube/generate-metadata') return res.json({ titles: ['Hanuman’s forgotten strength'], description: 'A traditional story.', tags: ['dharma'] });
   if (req.path === '/youtube/upload') {
     productionCalls.push('upload');
@@ -128,37 +123,6 @@ try {
     if (!button) throw new Error(`Missing button: ${text}`);
     button.click();
   }, text);
-  const reviewTitle = '#opening-review-video-title';
-  const approveOpening = async (newTitle, scheduled = false) => {
-    const uploads = uploadRequests.length;
-    await page.waitForSelector(reviewTitle);
-    assert.equal(uploadRequests.length, uploads, 'a passing AI review must wait for the opening approval');
-    assert.equal(await page.$eval('[aria-labelledby="opening-review-title"] button[type="submit"]', button => button.disabled), true);
-    if (newTitle) {
-      const desktop = page.viewport();
-      await page.setViewport({ width: 390, height: 844 });
-      assert.ok(await page.$eval('[aria-labelledby="opening-review-title"]', dialog => dialog.scrollWidth <= dialog.clientWidth));
-      await page.setViewport(desktop);
-      await page.$eval(reviewTitle, input => { input.focus(); input.select(); });
-      await page.keyboard.type(newTitle);
-    }
-    await page.waitForFunction(() => document.querySelector('video[aria-label="Rendered opening preview"]')?.readyState >= 2);
-    await page.$eval('video[aria-label="Rendered opening preview"]', video => { video.playbackRate = 8; });
-    await click('Play first 10 seconds');
-    await page.waitForFunction(() => !document.querySelector('[aria-labelledby="opening-review-title"] button[type="submit"]').disabled);
-    if (scheduled) {
-      const selectedTime = await page.$eval('#opening-review-schedule', input => Date.parse(input.value));
-      await page.evaluate(time => {
-        window.originalReviewClock = Date.now;
-        Date.now = () => time + 60_000;
-      }, selectedTime);
-      await click('Approve and schedule');
-      await page.waitForFunction(() => document.body.textContent.includes('Choose a new publish time at least five minutes from now.'));
-      assert.equal(uploadRequests.length, uploads, 'an expired schedule must stay in review');
-      await page.evaluate(() => { Date.now = window.originalReviewClock; delete window.originalReviewClock; });
-    }
-    await click(scheduled ? 'Approve and schedule' : 'Approve and upload');
-  };
   await click('Run Auto-Pilot');
   await page.waitForSelector('#run-topic');
   assert.equal(await page.$eval('#run-topic', input => input.required), false);
@@ -194,24 +158,18 @@ try {
   await page.select('select[aria-label="Publishing"]', 'schedule');
   await page.waitForFunction(() => { const button = document.querySelector('button[form="run-script-modal-form"]'); return button && !button.disabled; });
   await page.click('button[form="run-script-modal-form"]');
-  await page.waitForSelector(reviewTitle);
-  await page.waitForFunction(() => JSON.parse(localStorage.getItem('tubeflow:autopilot:default:shorts') || '{}').openingReview);
-  assert.equal(uploadRequests.length, 0);
-  const renderCountBeforeApproval = renderCalls;
-  await page.reload({ waitUntil: 'networkidle0' });
-  await click('Resume Auto-Pilot');
-  await approveOpening('Why did Hanuman forget his strength?', true);
   await page.waitForFunction(() => document.body.textContent.includes('Production complete! Video exported to YouTube and topic recorded.'), { timeout: 30000 });
+  assert.ok(await page.evaluate(() => window.__autoPilotState.logs.some(log => log.message === 'Story turn: Hanuman remembers his strength.')));
   assert.equal(uploadRequests.length, 1);
   assert.equal(uploadRequests[0].scriptId, script.id);
   assert.equal(uploadRequests[0].videoFilename, 'final.mp4');
   assert.equal(uploadRequests[0].privacyStatus, 'private');
-  assert.equal(uploadRequests[0].title, 'Why did Hanuman forget his strength? #Shorts');
+  assert.equal(uploadRequests[0].title, plan.titles[0]);
   assert.equal(uploadRequests[0].autoPilot, true);
   assert.equal(uploadRequests[0].publishAt, script.autoPilotSettings.youtube.scheduledPublishAt);
-  assert.equal(uploadRequests[0].openingReviewed, true);
+  assert.equal('openingReviewed' in uploadRequests[0], false);
   assert.equal(script.autoPilotSettings.captions, 'plain');
-  assert.equal(renderCalls, renderCountBeforeApproval, 'review after reloading should reuse the finished render');
+  assert.equal(script.autoPilotSettings.presenter.enabled, false);
   assert.deepEqual(productionCalls, ['plan', 'script', 'edit', 'review', 'upload']);
   assert.equal(script.topicName, 'Why Hanuman forgot his strength');
   assert.ok(await page.$('a[href="https://youtu.be/fixture-youtube"]'));
@@ -231,7 +189,6 @@ try {
   const beforeReviewResume = { production: productionCalls.length, images: imageCalls.length, audio: audioCalls, renders: renderCalls };
   blockReview = false;
   await click('Resume');
-  await approveOpening();
   await page.waitForFunction(() => document.body.textContent.includes('Production complete! Video exported to YouTube and topic recorded.'), { timeout: 30000 });
   assert.deepEqual(productionCalls.slice(beforeReviewResume.production), ['review', 'upload']);
   assert.equal(imageCalls.length, beforeReviewResume.images);
@@ -297,7 +254,6 @@ try {
   failRender = false;
   failUpload = true;
   await click('Resume');
-  await approveOpening();
   await page.waitForFunction(() => document.body.textContent.includes('Pipeline halted: YouTube export unavailable for test.'), { timeout: 30000 });
   assert.equal(audioCalls, beforeRenderResume.audio, 'render resume must preserve narration');
   assert.equal(renderCalls, beforeRenderResume.renders + 1);
@@ -305,7 +261,6 @@ try {
   const beforeUploadResume = { audio: audioCalls, renders: renderCalls, production: productionCalls.length };
   failUpload = false;
   await click('Resume');
-  await approveOpening();
   await page.waitForFunction(() => document.body.textContent.includes('Production complete! Video exported to YouTube and topic recorded.'), { timeout: 30000 });
   assert.deepEqual(productionCalls.slice(beforeUploadResume.production), ['upload']);
   assert.equal(audioCalls, beforeUploadResume.audio);
@@ -324,7 +279,6 @@ try {
   await page.$eval('#run-topic', input => { const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; setter.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); });
   await page.waitForFunction(() => { const button = document.querySelector('button[form="run-script-modal-form"]'); return button && !button.disabled; });
   await page.click('button[form="run-script-modal-form"]');
-  await approveOpening();
   await page.waitForFunction(() => document.body.textContent.includes('Production complete! Video exported to YouTube and topic recorded.'), { timeout: 30000 });
   assert.deepEqual(imageCalls.slice(beforeRecovery.images), [0, 1, 1], 'automatic scene refresh must reuse the completed opening');
   assert.equal(diagnoses, beforeRecovery.diagnoses, 'a prompt race uses deterministic recovery without model diagnosis');
@@ -343,7 +297,6 @@ try {
   await page.$eval('#run-topic', input => { const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; setter.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); });
   await page.waitForFunction(() => { const button = document.querySelector('button[form="run-script-modal-form"]'); return button && !button.disabled; });
   await page.click('button[form="run-script-modal-form"]');
-  await approveOpening();
   await page.waitForFunction(() => document.body.textContent.includes('Production complete! Video exported to YouTube and topic recorded.'), { timeout: 30000 });
   assert.equal(motionDirectorCalls, beforeVisualRecovery.motionDirectorCalls + 1, 'optional graphics must not trigger a blocking retry loop');
   assert.equal(diagnoses, beforeVisualRecovery.diagnoses, 'optional graphics fall back to scene footage');
@@ -365,5 +318,4 @@ try {
 } finally {
   await browser.close();
   server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
-  fs.rmSync(fixtureDir, { recursive: true, force: true });
 }

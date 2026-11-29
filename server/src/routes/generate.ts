@@ -1,5 +1,6 @@
+import { containedFile } from '../services/paths.js';
 import { mediaScenes } from '../services/shorts-media.js';
-import { generatedDir, workspaceKey, currentWorkspace } from '../services/workspace.js';
+import { generatedDir, workspaceKey, currentWorkspace, mediaUrl } from '../services/workspace.js';
 import { localMusicBusy } from '../services/local-music.js';
 import { Router } from 'express';
 import { presenterGuard } from '../services/presenter-guard.js';
@@ -35,6 +36,8 @@ import {
 } from '../services/cloudflare-image.js';
 import { generateGoogleImage, isGoogleImageConfigured } from '../services/google-image.js';
 import { getGoogleAuthToken } from '../services/google-adc.js';
+import { RAMAYANA_NISHANI_ID, nishaniPlatePrompt, splitNishaniPlate } from '../services/ramayana-nishani.js';
+import type { NarrationScene } from '../services/scene-plan.js';
 
 // mediaScenes exposes the motion prompt as imagePrompt for video playback and
 // imports. Keyframe generation must retain the authored still prompt as well.
@@ -428,6 +431,12 @@ generateRouter.post('/image', async (req, res) => {
             ? 'google'
             : 'local';
     const scriptDoc = store.getById<any>('scripts', scriptId);
+    const pairedOpening = currentWorkspace().profile === 'shorts' && scriptId === RAMAYANA_NISHANI_ID && index < 2;
+    const pair: NarrationScene[] = pairedOpening ? scriptDoc?.scenePlan?.scenes?.slice(0, 2) || [] : [];
+    if (pairedOpening && (pair.length !== 2 || pair.some(shot => shot.mediaType === 'video' || !shot.imagePrompt?.trim()))) {
+      res.status(422).json({ error: 'This series opens with two still-image scenes. Extract the paired opening again before generating visuals.' });
+      return;
+    }
     const force2dStylized = isScript2dStylized(scriptDoc, prompt);
     const effectiveModelName =
       typeof modelName === 'string' && modelName
@@ -435,40 +444,52 @@ generateRouter.post('/image', async (req, res) => {
         : activeProvider === 'google'
           ? cfCfg.googleModel
           : undefined;
+    const referenceIndex = req.body.referenceSceneIndex;
+    let referenceImage: {mimeType: string; data: string} | undefined;
+    if (activeProvider === 'google' && Number.isInteger(referenceIndex) && referenceIndex >= 0 && referenceIndex < index) {
+      const url = scriptDoc.referenceFrames?.[referenceIndex]?.url;
+      if (!url) throw new Error('The selected identity reference is unavailable.');
+      const file = containedFile(generatedDir(), scriptId, path.basename(url));
+      if (!/\.(png|jpe?g)$/i.test(file) || fs.statSync(file).size > 16 * 1024 * 1024) throw new Error('Invalid identity reference image.');
+      referenceImage = { mimeType: file.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg', data: fs.readFileSync(file).toString('base64') };
+    }
+    const shotDirection = typeof req.body.shotDirection === 'string' ? req.body.shotDirection.trim().slice(0,4000) : '';
     const result = await generateWithAutomaticFallback(activeProvider, {
-      prompt,
+      prompt: pairedOpening ? nishaniPlatePrompt(pair[0].imagePrompt, pair[1].imagePrompt) : [prompt,shotDirection].filter(Boolean).join("\n"),
+      ...(referenceImage ? {referenceImage} : {}),
       scriptId,
-      index,
+      index: pairedOpening ? 0 : index,
       seed: typeof seed === 'number' ? seed : undefined,
       signal: controller.signal,
       preset: validPreset,
       modelName: effectiveModelName,
       force2dStylized,
+      ...(pairedOpening ? { aspectRatio: '1:1' as const } : {}),
     });
+    const frames = pairedOpening ? (await splitNishaniPlate(path.join(generatedDir(), scriptId, result.fileName))).map((file, shotIndex) => ({
+      index: shotIndex, prompt: pair[shotIndex].imagePrompt, url: mediaUrl(`generate/file/${scriptId}/${path.basename(file)}`),
+    })) : [{ index, prompt, url: result.publicUrl }];
     let generatedImages;
     let referenceFrames: Record<string, any> | undefined;
     if (mixed) {
       const current = store.getById<any>('scripts', scriptId);
-      if (!current || JSON.stringify(keyframeScene(current, index)) !== JSON.stringify(scene)) {
+      if (!current || JSON.stringify(keyframeScene(current, index)) !== JSON.stringify(scene)
+        || (pairedOpening && JSON.stringify(current.scenePlan?.scenes?.slice(0, 2)) !== JSON.stringify(pair))) {
         res.status(409).json({ error: 'Scene changed during generation. Generate again using the updated scene.' });
         return;
       }
-      const asset = { index, prompt, mediaType: 'image', status: 'done', url: result.publicUrl, seed: result.seed, elapsedMs: result.elapsedMs };
-      referenceFrames = {
-        ...(current.referenceFrames || {}),
-        [index]: {
-          index,
-          prompt,
-          url: result.publicUrl,
-          seed: result.seed,
-          elapsedMs: result.elapsedMs,
-          createdAt: new Date().toISOString(),
-        },
-      };
-      const hasExistingVideo = (current.generatedImages || []).some((item: any) => item.index === index && item.mediaType === 'video' && item.status === 'done');
-      generatedImages = hasExistingVideo
-        ? [...(current.generatedImages || [])]
-        : [...(current.generatedImages || []).filter((item: any) => item.index !== index), asset].sort((a: any, b: any) => a.index - b.index);
+      referenceFrames = { ...(current.referenceFrames || {}) };
+      generatedImages = [...(current.generatedImages || [])];
+      for (const frame of frames) {
+        const timedFrame = { ...frame, seed: result.seed, elapsedMs: result.elapsedMs };
+        referenceFrames![frame.index] = { ...timedFrame, createdAt: new Date().toISOString() };
+        const hasExistingVideo = generatedImages.some((item: any) => item.index === frame.index && item.mediaType === 'video' && item.status === 'done');
+        if (!hasExistingVideo) {
+          generatedImages = generatedImages.filter((item: any) => item.index !== frame.index);
+          generatedImages.push({ ...timedFrame, mediaType: 'image', status: 'done' });
+        }
+      }
+      generatedImages.sort((a: any, b: any) => a.index - b.index);
       store.add('scripts', {
         ...current,
         generatedImages,
@@ -480,7 +501,7 @@ generateRouter.post('/image', async (req, res) => {
       });
     }
     const cfMeta = 'endpointId' in result ? { endpointId: (result as any).endpointId, endpointLabel: (result as any).endpointLabel, attempts: (result as any).attempts } : {};
-    res.json({ ok: true, url: result.publicUrl, seed: result.seed, elapsedMs: result.elapsedMs, ...cfMeta, ...(mixed ? { generatedImages, referenceFrames } : {}) });
+    res.json({ ok: true, url: frames[pairedOpening ? index : 0].url, seed: result.seed, elapsedMs: result.elapsedMs, ...cfMeta, ...(mixed ? { generatedImages, referenceFrames } : {}) });
   } catch (err: any) {
     console.error(`Generation failed for ${key}:`, err.message);
     if (err instanceof ComfyError) {

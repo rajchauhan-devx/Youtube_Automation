@@ -45,7 +45,8 @@ export function actionToShotIndex(action?: string): number {
     case 'casing_travel': return 14;
     case 'bop_clamp': return 15;
     case 'pump_jack': return 16;
-    default: return 1;
+    case undefined: return 1;
+    default: throw new Error(`Unsupported Blender action "${action}". Supply a dedicated scene script or a registered shot index.`);
   }
 }
 
@@ -168,7 +169,7 @@ export async function renderBlenderScene(options: BlenderRenderOptions): Promise
   }
 
   const payload = JSON.stringify({
-    shot: options.shotIndex || actionToShotIndex(options.action),
+    shot: options.shotIndex ?? (options.pythonScript ? 1 : actionToShotIndex(options.action)),
     action: options.action || 'drill_down',
     duration: options.durationSeconds,
     fps: options.fps || 24,

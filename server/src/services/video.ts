@@ -165,6 +165,7 @@ function buildZoompanExpression(effect: string, frameCount: number, width: numbe
   return smoothMotionFilter(motion, frameCount, width, height, travel);
 }
 export function buildFilterComplex(opts: RenderOptions, resolvedImages: string[]): string {
+  if (new Set(resolvedImages).size !== resolvedImages.length) throw new Error('Each shot needs a distinct source asset. Replace the repeated image or clip.');
   const { resolution = { width: 1080, height: 1920 }, zoomFactor = 1.15, transitionDuration: defaultTransitionDuration = 0.5 } = opts;
   const { width, height } = resolution;
   const numImages = resolvedImages.length;
@@ -232,14 +233,9 @@ export function buildFilterComplex(opts: RenderOptions, resolvedImages: string[]
       const stretch = Math.min(1.25, Math.max(0.75, ratio));
       filterParts.push(`[${i}:v]${framing},setsar=1,fps=${FPS},setpts=(PTS-STARTPTS)*${stretch.toFixed(4)},tpad=stop_mode=clone:stop_duration=5,trim=duration=${(clip.frames / FPS).toFixed(3)},settb=AVTB,setpts=PTS-STARTPTS[zoomed${i}]`);
     } else {
-      const isDuplicate = i > 0 && resolvedImages[i] === resolvedImages[i - 1];
-      let effect = sa?.effects?.[i] || 'zoom-in';
-      if (isDuplicate) {
-        effect = effect === 'zoom-in' ? 'zoom-out' : effect === 'pan-right' ? 'pan-left' : 'zoom-in';
-      }
+      const effect = sa?.effects?.[i] || 'zoom-in';
       const motion = buildZoompanExpression(effect, clip.frames, width, height, zoomFactor);
-      const flip = isDuplicate ? ',hflip' : '';
-      filterParts.push(`[${i}:v]${framing},setsar=1${flip},${motion},trim=end_frame=${clip.frames},settb=AVTB,setpts=PTS-STARTPTS[zoomed${i}]`);
+      filterParts.push(`[${i}:v]${framing},setsar=1,${motion},trim=end_frame=${clip.frames},settb=AVTB,setpts=PTS-STARTPTS[zoomed${i}]`);
     }
     if (i === 0) return;
     const previous = plan[i - 1];
@@ -425,6 +421,7 @@ export async function renderVideo(opts: RenderOptions): Promise<RenderResult> {
 }
 
 export async function renderLongVideo(opts: RenderOptions, scenePlan: ScenePlan, sync: NarrationSync): Promise<RenderResult> {
+  if (new Set(opts.imagePaths).size !== opts.imagePaths.length) throw new Error('Each shot needs a distinct source asset. Replace the repeated image or clip.');
   const editing = opts.editing?.enabled ? validateEditingSettings(opts.editing) : undefined;
   const canCaptionAudio = !opts.useNativeVideoAudio || opts.captionNativeAudio === true;
   const decisions = editing ? autoEditPlan(scenePlan, editing) : undefined;
@@ -479,15 +476,8 @@ export async function renderLongVideo(opts: RenderOptions, scenePlan: ScenePlan,
         }
       }
       const fitVideo = (framing: string) => `${videoTiming},${framing},setsar=1,fps=${FPS},tpad=stop_mode=clone:stop_duration=${holdDuration.toFixed(2)},trim=duration=${frames / FPS}`;
-      const isDuplicate = i > 0 && opts.imagePaths[i] === opts.imagePaths[i - 1];
-      if (isDuplicate) {
-        console.warn(`[video] Clip deduplication: Scene ${i} reuses media from scene ${i - 1} (${opts.imagePaths[i]}). Inverting camera motion and applying horizontal flip to prevent frozen repetition.`);
-      }
-      let effect = opts.sceneAnalysis?.effects?.[i] || 'zoom-in';
-      if (isDuplicate) {
-        effect = effect === 'zoom-in' ? 'zoom-out' : effect === 'pan-right' ? 'pan-left' : 'zoom-in';
-      }
-      let filter = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1${isDuplicate && scenePlan.scenes[i].mediaType !== 'video' ? ',hflip' : ''},${buildZoompanExpression(effect, frames, width, height, opts.zoomFactor ?? 1.1)}`;
+      const effect = opts.sceneAnalysis?.effects?.[i] || 'zoom-in';
+      let filter = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,${buildZoompanExpression(effect, frames, width, height, opts.zoomFactor ?? 1.1)}`;
       if (scenePlan.scenes[i].mediaType === 'video') {
         filter = fitVideo(`scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`);
       }
@@ -495,7 +485,7 @@ export async function renderLongVideo(opts: RenderOptions, scenePlan: ScenePlan,
         const framing = editing.framing === 'cover' ? `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}` : `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`;
         filter = scenePlan.scenes[i].mediaType === 'video'
           ? fitVideo(framing)
-          : `${framing},setsar=1${isDuplicate ? ',hflip' : ''},${autoMotionFilter(decisions[i].motion, frames, width, height, editing.motion)}`;
+          : `${framing},setsar=1,${autoMotionFilter(decisions[i].motion, frames, width, height, editing.motion)}`;
       }
       const grade = editing?.colorLook ?? opts.colorGrade;
       if (grade && COLOR_GRADE_FILTERS[grade]) filter += `,${COLOR_GRADE_FILTERS[grade]}`;
@@ -539,7 +529,7 @@ export async function renderLongVideo(opts: RenderOptions, scenePlan: ScenePlan,
           post.push(`drawbox=x=0:y=0:w=iw:h=${bar}:color=black:t=fill`, `drawbox=x=0:y=ih-${bar}:w=iw:h=${bar}:color=black:t=fill`);
         }
         if (editing.captions && opts.enableSubtitles !== false && canCaptionAudio) {
-          fs.writeFileSync(containedFile(work, `polish-${i}.ass`), reservePresenterCaptionSpace(autoEditAss(scenePlan.scenes[i].narration, length, '', width, height, editing, true), opts.presenter, presenterSourceSize));
+          fs.writeFileSync(containedFile(work, `polish-${i}.ass`), reservePresenterCaptionSpace(autoEditAss(scenePlan.scenes[i].narration, length, '', width, height, editing, true, sync.sceneWordStarts?.[scenePlan.scenes[i].id], sync.scenes[i].startSample / sync.sampleRate), opts.presenter, presenterSourceSize));
           post.push(`ass=polish-${i}.ass:shaping=complex`);
         }
         post.push(normalizeVideo);

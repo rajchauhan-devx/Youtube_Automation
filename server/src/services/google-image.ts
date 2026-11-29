@@ -24,6 +24,7 @@ export interface GoogleImageOptions {
   imageSize?: '1K' | '2K' | '4K';
   assetOnly?: boolean;
   aspectRatio?: '1:1' | '16:9' | '9:16';
+  referenceImage?: { mimeType: string; data: string };
   maxAttempts?: number;
   onAttempt?: (model: string) => void;
 }
@@ -103,7 +104,8 @@ export async function generateGoogleImage(opts: GoogleImageOptions): Promise<{
     ? 'Cinematic concept art illustration, stylized graphic novel and atmospheric stickman art style, minimalist black stick figure character, epic atmospheric scale, dramatic lighting, high-detail landscape, no comedy, no slapstick, no photorealism, no real human faces.'
     : channelLora.styleDna;
 
-  const prepared = opts.assetOnly ? { positivePrompt: sanitizedPrompt } : preparePromptForImageGeneration(sanitizedPrompt, {
+  const explicitLiveAction = /\b(?:live[- ]action|photorealistic|documentary photograph)\b/i.test(sanitizedPrompt) && !opts.force2dStylized;
+  const prepared = opts.assetOnly || explicitLiveAction ? { positivePrompt: sanitizedPrompt } : preparePromptForImageGeneration(sanitizedPrompt, {
     forCloudflare: false,
     injectStyleDna: true,
     styleDna: effectiveStyleDna,
@@ -156,6 +158,7 @@ export async function generateGoogleImage(opts: GoogleImageOptions): Promise<{
         {
           role: 'user',
           parts: [
+            ...(opts.referenceImage ? [{ inlineData: opts.referenceImage }, { text: 'Use the reference only for recurring character identity and wardrobe. Stage the requested new shot independently.' }] : []),
             {
               text: effectivePrompt,
             },
@@ -264,7 +267,7 @@ export async function generateGoogleImage(opts: GoogleImageOptions): Promise<{
     };
   }
 
-  if (opts.assetOnly) throw new ComfyError('GENERATION_FAILED', `The requested motion asset could not be generated. ${lastErrorText.slice(0, 240)}`);
+  if (opts.assetOnly || explicitLiveAction || opts.referenceImage) throw new ComfyError('GENERATION_FAILED', `The requested motion asset could not be generated. ${lastErrorText.slice(0, 240)}`);
   // If candidate models all returned safety blocks or empty outputs, try a safe atmospheric scene prompt
   const locationMatch = effectivePrompt.match(/LOCATION\s*(?:BLOCK)?\s*:\s*([^.;]+(?:;[^.;]+)*)/i);
   const locationText = locationMatch ? locationMatch[1].trim() : 'dramatic cinematic atmosphere';

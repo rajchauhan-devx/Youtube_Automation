@@ -70,68 +70,72 @@ metric: FINISHED
 
   store.add('scripts', scriptRecord);
 
-  console.log(`\n--- Testing Director for [${channelName}] (${profileKey}) ---`);
-  const result = await runMotionGraphicsDirector({
-    scriptId: testScriptId,
-    channelName,
-    channelProfile: profileKey,
-  });
+  try {
+    console.log(`\n--- Testing Director for [${channelName}] (${profileKey}) ---`);
+    const result = await runMotionGraphicsDirector({
+      scriptId: testScriptId,
+      channelName,
+      channelProfile: profileKey,
+    });
 
-  const { script, graphics, report } = result;
+    const { script, graphics, report } = result;
 
-  console.log(`✓ Director Vision: "${report.directorVision.slice(0, 80)}..."`);
-  console.log(`✓ Total Scenes Examined: ${report.totalScenes}`);
-  console.log(`✓ Pure Visual Overlays Compiled: ${graphics.length}`);
-  console.log(`✓ Breathing Room Scenes: ${report.breathingRoomScenes}`);
+    console.log(`✓ Director Vision: "${report.directorVision.slice(0, 80)}..."`);
+    console.log(`✓ Total Scenes Examined: ${report.totalScenes}`);
+    console.log(`✓ Pure Visual Overlays Compiled: ${graphics.length}`);
+    console.log(`✓ Breathing Room Scenes: ${report.breathingRoomScenes}`);
 
-  // Assertions:
-  // 1. Must have compiled pure visual graphics
-  assert(graphics.length > 0, 'Director must compile pure visual graphics');
+    // Assertions:
+    // 1. Must have compiled pure visual graphics
+    assert(graphics.length > 0, 'Director must compile pure visual graphics');
 
-  // 2. Extra popups must be cleared (0 text cards)
-  assert.equal(script.extraPopups.length, 0, 'Extra popups text cards must be wiped out');
+    // 2. Extra popups must be cleared (0 text cards)
+    assert.equal(script.extraPopups.length, 0, 'Extra popups text cards must be wiped out');
 
-  // 3. Editing project id must be cleared
-  assert.equal(script.editingProjectId, undefined, 'Legacy documentary text project must be cleared');
+    // 3. Editing project id must be cleared
+    assert.equal(script.editingProjectId, undefined, 'Legacy documentary text project must be cleared');
 
-  // 4. No boring text templates in upgraded tags
-  const updatedText = script.aiResponse;
-  assert(!updatedText.includes('lower_third_card'), 'Lower third card must be eliminated');
-  assert(!updatedText.includes('paragraph_text_box'), 'Paragraph text box must be eliminated');
-  assert(!updatedText.includes('title_card'), 'Title card must be eliminated');
+    // 4. No boring text templates in upgraded tags
+    const updatedText = script.aiResponse;
+    assert(!updatedText.includes('lower_third_card'), 'Lower third card must be eliminated');
+    assert(!updatedText.includes('paragraph_text_box'), 'Paragraph text box must be eliminated');
+    assert(!updatedText.includes('title_card'), 'Title card must be eliminated');
 
-  // 5. Must contain valid vector template tags
-  const validTemplates = [
-    'radar_compass',
-    'route_trajectory',
-    'heartbeat_pulse',
-    'sound_wave',
-    'circular_progress',
-    'verified_seal',
-    'victory_crest',
-    'sniper_lock',
-    'chakra_mandala',
-    'temple_architecture',
-    'magnifying_glass',
-    'divine_weapon_showcase',
-    'historical_timeline',
-    'gauge_needle'
-  ];
+    // 5. Must contain valid vector template tags
+    const validTemplates = [
+      'radar_compass',
+      'route_trajectory',
+      'heartbeat_pulse',
+      'sound_wave',
+      'circular_progress',
+      'verified_seal',
+      'victory_crest',
+      'sniper_lock',
+      'chakra_mandala',
+      'temple_architecture',
+      'magnifying_glass',
+      'divine_weapon_showcase',
+      'historical_timeline',
+      'gauge_needle'
+    ];
 
-  const hasVectorTemplate = validTemplates.some(tpl => updatedText.includes(tpl));
-  assert(hasVectorTemplate, `Updated script must contain pure visual vector templates: ${updatedText}`);
+    const hasVectorTemplate = validTemplates.some(tpl => updatedText.includes(tpl));
+    assert(hasVectorTemplate, `Updated script must contain pure visual vector templates: ${updatedText}`);
 
-  // 6. Graphics must contain valid GSAP overlay specs
-  for (const g of graphics) {
-    assert(g.id, 'Graphic must have id');
-    assert(g.render?.html, 'Graphic must have HTML');
-    assert(g.render?.css, 'Graphic must have CSS');
-    assert(g.render?.js, 'Graphic must have JS');
-    assert(g.render.css.includes('transparent') || g.render.css.includes('pointer-events'), 'Graphic must be transparent overlay');
-    console.log(`  -> Scene ${g.sceneIndex}: template=${g.type}, title="${g.title}", metric="${g.metric || g.detail || ''}"`);
+    // 6. Graphics must contain valid GSAP overlay specs
+    for (const g of graphics) {
+      assert(g.id, 'Graphic must have id');
+      assert(g.render?.html, 'Graphic must have HTML');
+      assert(g.render?.css, 'Graphic must have CSS');
+      assert(g.render?.js, 'Graphic must have JS');
+      assert(g.render.css.includes('transparent') || g.render.css.includes('pointer-events'), 'Graphic must be transparent overlay');
+      console.log(`  -> Scene ${g.sceneIndex}: template=${g.type}, title="${g.title}", metric="${g.metric || g.detail || ''}"`);
+    }
+
+    console.log(`✓ PASSED Director visual re-examination for ${channelName}!`);
+  } finally {
+    store.remove('scripts', testScriptId);
   }
-
-  console.log(`✓ PASSED Director visual re-examination for ${channelName}!`);
 }
 
 async function runAll() {

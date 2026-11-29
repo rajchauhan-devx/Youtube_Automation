@@ -8,7 +8,7 @@ import { renderVideo, renderLongVideo, getOutputDir, getVideoUrl, serveVideoFile
 import { store } from '../services/store.js';
 import { assertNarrationCurrent, narrationStatus } from '../services/long-narration.js';
 import type { NarrationSync, ScenePlan } from '../services/scene-plan.js';
-import { renderRevision, isCurrentRender } from '../services/render-revision.js';
+import { renderRevision, isCurrentRender, readRenderMetadata } from '../services/render-revision.js';
 import { validateEditingSettings } from '../services/auto-edit.js';
 import { removePreviousRenders } from '../services/render-output.js';
 import { generateSubtitleFile } from '../services/subtitle.js';
@@ -521,7 +521,3 @@ renderRouter.get('/file/:scriptId/:filename', (req, res) => {
 
   res.sendFile(filePath);
 });
-
-function readRenderMetadata(file: string): { resolution?: string; duration?: number } {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; }
-}

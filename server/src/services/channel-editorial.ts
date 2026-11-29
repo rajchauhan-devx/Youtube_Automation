@@ -28,10 +28,10 @@ const TEMPLATE_CONVERSATIONAL_TITLE_RE =
  * and phrases like "For conversational multi-character episodes: ...").
  */
 export function hasExplicitConversationalDirective(template?: string, instructions?: string): boolean {
-  if (instructions && EXPLICIT_CONVERSATIONAL_MANDATE_RE.test(instructions)) return true;
+  if (instructions && (EXPLICIT_CONVERSATIONAL_MANDATE_RE.test(instructions) || /^conversational multi-character dialogue[.!]?$/i.test(instructions.trim()))) return true;
   if (!template) return false;
   const stripped = stripChannelEditorial(template);
-  return TEMPLATE_CONVERSATIONAL_TITLE_RE.test(stripped) || EXPLICIT_CONVERSATIONAL_MANDATE_RE.test(stripped);
+  return /^\s*(?:shorts?\s+)?conversational dialogue template\b/i.test(stripped) || TEMPLATE_CONVERSATIONAL_TITLE_RE.test(stripped) || EXPLICIT_CONVERSATIONAL_MANDATE_RE.test(stripped);
 }
 
 export interface ConversationalScriptInput {
@@ -53,7 +53,8 @@ export function isConversationalVideoMode(options: {
   instructions?: string;
 }): boolean {
   const { script, template, instructions } = options;
-  if (script?.conversational === true || script?.isConversational === true) return true;
+  if (typeof script?.conversational === 'boolean') return script.conversational;
+  if (typeof script?.isConversational === 'boolean') return script.isConversational;
   if (script?.autoPilotSettings?.voice?.provider === 'flow') return true;
   if (script?.name && /\b(?:conversational|multi-?character|multi-?voice)\b/i.test(script.name)) return true;
   const tpl = template

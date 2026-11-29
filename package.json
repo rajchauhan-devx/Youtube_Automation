@@ -8,6 +8,7 @@
   ],
   "scripts": {
     "dev": "concurrently -k -n server,client -c green,cyan \"npm run dev:server\" \"node scripts/wait-for-server.mjs && npm run dev:client\"",
+    "short": "node scripts/produce-short.mjs",
     "dev:client": "vite",
     "dev:server": "npm run dev --prefix server",
     "setup:alignment": "node server/scripts/setup-alignment.mjs",

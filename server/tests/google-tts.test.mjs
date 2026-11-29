@@ -125,6 +125,24 @@ test('Google scene narration preserves measured sync, reuses cached scenes and i
   assert.equal(submitted.length, before + 4, 'changed speed cannot reuse the old scene audio');
 });
 
+test('a solo quotation crossing a picture cut uses one take with no added silent samples', async () => {
+  const { assembleNarration } = await import('../dist/services/long-narration.js');
+  const { isConversationalScript } = await import('../dist/services/conversational-types.js');
+  assert.equal(isConversationalScript({prompts:[{content:'For conversational multi-character episodes: dramatize faithfully.'}]}),false);
+  assert.equal(isConversationalScript({conversational:false,name:'Multi-character template'}),false);
+  const scenes = ['धन्य हैं वीर जटायु,','जिन्होंने अपने प्राण दिए।'].map((narration,index)=>({
+    id:'shot'+index,role:'story',chapter:'coast',imagePrompt:'A unique view '+index,narration
+  }));
+  const before = submitted.length;
+  const take = await assembleNarration({version:1,title:'Sampati',thumbnailPrompt:'coast',scenes},
+    {scriptId:'continuous-quote',voice:'hi-IN-Chirp3-HD-Charon',provider:'google',language:'hi',conversational:false},
+    new AbortController().signal,()=>{});
+  assert.equal(submitted.length,before+1);
+  assert.equal(take.sync.totalSamples,4800);
+  assert.equal(take.sync.scenes[0].endSample,take.sync.scenes[1].startSample);
+  assert.equal(take.turns,undefined);
+});
+
 test('quota, disabled service and invalid audio surface actionable errors without a fallback', async () => {
   try {
     for (const [kind, pattern] of [['quota', /quota/], ['disabled', /Enable the Cloud Text-to-Speech API/], ['audio', /invalid WAV/]]) {

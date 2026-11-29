@@ -5,10 +5,14 @@ import { editingPreset, validateEditingSettings, type EditingSettings } from './
 import { SELECTIVE_MOTION_DIRECTION, isImageOnlyShorts } from './motion-editorial-policy.js';
 import { defaultPresenter, type PresenterSettings } from './presenter-settings.js';
 
-export const VoiceProvider = z.enum(['default', 'google', 'edge', 'openrouter', 'omni', 'flow']);
+export const VoiceProvider = z.enum(['default', 'google', 'edge', 'openrouter', 'omni', 'flow', 'sarvam', 'elevenlabs']);
 
 export function isAncientDharmaShorts(profile: string, channel: Parameters<typeof detectChannelMotionKey>[0]) {
   return profile === 'shorts' && detectChannelMotionKey(channel) === 'ancient_dharma';
+}
+
+export function autoPilotTargetDuration(duration: number, _ancientDharmaShorts: boolean): number {
+  return duration;
 }
 
 export const PresenterSettingsSchema = z.strictObject({
@@ -44,6 +48,7 @@ export const AutoPilotSettingsSchema = z.strictObject({
     provider: VoiceProvider, language: z.enum(['auto', 'en', 'hi']), voiceId: z.string().trim().min(1).max(150),
     rate: z.number().int().min(-25).max(35), pitch: z.number().int().min(-12).max(12),
     speed: z.number().min(0.75).max(1.5),
+    cast: z.record(z.string().min(1).max(100), z.string().min(1).max(150)).optional(),
   }),
   captions: z.enum(['off', 'plain', 'motion']),
   graphics: z.strictObject({
@@ -117,7 +122,7 @@ export type AutoPilotSettings = z.infer<typeof AutoPilotSettingsSchema>;
 
 export function defaultAutoPilotSettings(script: { section?: string; name?: string; conversational?: boolean; isConversational?: boolean; prompts?: { content?: string }[]; videoImportsEnabled?: boolean; enableSubtitles?: boolean; editing?: EditingSettings; presenter?: PresenterSettings; generatedAudio?: { voice?: string; language?: string }[]; youtubeExport?: { privacyStatus?: 'private' | 'unlisted' | 'public'; publishMode?: 'now' | 'schedule'; scheduledPublishAt?: string }; ttsVolume?: number } = {}): AutoPilotSettings {
   const imageOnly = isImageOnlyShorts(script, script.section || 'shorts');
-  const flowOptIn = Boolean(script.conversational || script.isConversational);
+  const flowOptIn = Boolean(script.conversational ?? script.isConversational);
   return {
     version: 1,
     media: { imageProvider: 'google', imageQuality: 'standard', seedMode: 'random', seed: 42, flowEnabled: flowOptIn, flowResolution: '720p', flowDuration: 8, allowImageFallback: true, videoOnly: false },
@@ -164,6 +169,7 @@ export function autoPilotSettingsForNewRun(script: Parameters<typeof defaultAuto
     ...settings,
     captions: settings.captions === 'off' ? 'plain' : settings.captions,
     editing: settings.captions === 'off' ? { ...settings.editing, settings: { ...settings.editing.settings, captionStyle: 'boxed', captionWords: 4 } } : settings.editing,
+    presenter: { ...settings.presenter, enabled: false },
   };
 }
 

@@ -128,6 +128,8 @@ export async function runLiveGeneration(input: LiveRunInput): Promise<{ filePath
   };
 
   let context: Awaited<ReturnType<typeof chromium.launchPersistentContext>> | undefined;
+  const abortBrowser = () => { void context?.close().catch(() => {}); };
+  input.signal.addEventListener('abort', abortBrowser, {once:true});
   try {
     input.onStage('Opening Flow in persistent profile', 5);
     const channel = getBrowserChannel();
@@ -140,6 +142,8 @@ export async function runLiveGeneration(input: LiveRunInput): Promise<{ filePath
       timeout: STEP_TIMEOUT_MS,
     });
 
+    context.setDefaultTimeout(STEP_TIMEOUT_MS);
+    input.signal.throwIfAborted();
     const page = context.pages()[0] || (await context.newPage());
     input.signal.throwIfAborted();
 
@@ -446,8 +450,9 @@ export async function runLiveGeneration(input: LiveRunInput): Promise<{ filePath
       input.signal.throwIfAborted();
       try {
         const addIngredientsBtn = page.locator('button[aria-label="Add ingredients to the prompt box"], .add-menu-trigger').first();
-        if ((await addIngredientsBtn.count()) > 0) {
-          await addIngredientsBtn.click();
+        if (!(await addIngredientsBtn.count())) throw new Error('Reference attachment control unavailable.');
+        {
+          await addIngredientsBtn.click({ timeout: 10000 });
           await page.waitForTimeout(600);
 
           const uploadBtn = page.locator('button:has-text("Upload media"), .cdk-overlay-pane button:has-text("Upload")').first();
@@ -455,7 +460,7 @@ export async function runLiveGeneration(input: LiveRunInput): Promise<{ filePath
 
           const [fileChooser] = await Promise.all([
             page.waitForEvent('filechooser', { timeout: 12000 }),
-            uploadBtn.click(),
+            uploadBtn.click({ timeout: 10000 }),
           ]);
 
           if (fileChooser) {
@@ -480,7 +485,7 @@ export async function runLiveGeneration(input: LiveRunInput): Promise<{ filePath
               }
               await page.waitForTimeout(500);
             }
-            await addToPromptBtn.click();
+            await addToPromptBtn.click({ timeout: 10000 });
             await page.waitForTimeout(1000);
             input.logStep({
               step: 'reference-attached',
@@ -491,20 +496,7 @@ export async function runLiveGeneration(input: LiveRunInput): Promise<{ filePath
           }
         }
       } catch (refErr) {
-        console.warn('[Flow Worker] Could not attach reference image (proceeding with text prompt):', refErr);
-        // Ensure any open dialog or upload drawer is dismissed so composer is unblocked
-        const iAgreeBtn = page.locator('button:has-text("I agree")').first();
-        if (await iAgreeBtn.isVisible().catch(() => false)) {
-          await iAgreeBtn.click().catch(() => {});
-          await page.waitForTimeout(500);
-        }
-        await page.keyboard.press('Escape').catch(() => {});
-        await page.waitForTimeout(400);
-        const closeUploadDrawer = page.locator('button[aria-label="Close"], button:has-text("Cancel")').first();
-        if (await closeUploadDrawer.isVisible().catch(() => false)) {
-          await closeUploadDrawer.click().catch(() => {});
-          await page.waitForTimeout(400);
-        }
+        throw new Error('Could not attach the requested scene reference before submitting motion: ' + (refErr instanceof Error ? refErr.message : String(refErr)));
       }
     }
 
@@ -776,6 +768,7 @@ export async function runLiveGeneration(input: LiveRunInput): Promise<{ filePath
     if (!await syncFlowAccountPage(page).catch(() => null)) deductFlowCredits(input.estimatedCreditCost ?? 20);
     return { filePath: downloadPath, bytes };
   } finally {
+    input.signal.removeEventListener('abort',abortBrowser);
     try {
       await context?.close();
     } catch {

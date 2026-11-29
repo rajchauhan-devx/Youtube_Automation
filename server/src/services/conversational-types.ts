@@ -1,3 +1,4 @@
+import { hasExplicitConversationalDirective } from './channel-editorial.js';
 
 export interface DialogueTurn {
   speaker: string;
@@ -493,19 +494,13 @@ export function clearScriptVoiceSession(scriptId: string): void {
  */
 export function isConversationalScript(script: any): boolean {
   if (!script) return false;
-  if (script.conversational === true || script.isConversational === true) return true;
+  if (typeof script.conversational === 'boolean') return script.conversational;
+  if (typeof script.isConversational === 'boolean') return script.isConversational;
   if (script.autoPilotSettings?.voice?.provider === 'flow') return true;
   if (script.name && /\b(?:conversational|multi-?character|multi-?voice)\b/i.test(script.name)) return true;
 
-  if (Array.isArray(script.prompts) && script.prompts.length > 0) {
-    const rawTemplates = script.prompts
-      .map((p: any) => p?.content || '')
-      .join('\n')
-      .replace(/\[(?:ANCIENT DHARMA|AGAINST THE ODDS) EDITORIAL RULES\][\s\S]*?\[\/(?:ANCIENT DHARMA|AGAINST THE ODDS) EDITORIAL RULES\]/gi, '');
-    if (/\b(?:multi-?character|multi-?voice|100%\s*full\s*video|zero\s*narrator(?:\s*mandate)?|full\s*video\s*only|conversational\s+(?:dialogue|drama|episode|script|template|format|storytelling|mode|multi-character))\b/i.test(rawTemplates)) {
-      return true;
-    }
-  }
+  const template = Array.isArray(script.prompts) ? script.prompts.map((p: {content?: string}) => p.content || '').join('\n') : '';
+  if (hasExplicitConversationalDirective(template)) return true;
 
   const aiScriptMatch = typeof script.aiResponse === 'string'
     ? script.aiResponse.match(/<(?:script|narration)\b[^>]*>([\s\S]*?)<\/(?:script|narration)>/i)

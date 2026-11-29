@@ -48,7 +48,7 @@ import { hasCaptionBlocker, hasReviewBlocker, reviewBlockerMessage, waitForRende
 import { parseJsonResponse, isAbortError, safeErrorMessage, safeJsonParse } from './lib/safe';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AutoPilotModal } from './components/autopilot/AutoPilotModal';
-import { AUTO_PILOT_STAGES, type AutoPilotState, type AutoPilotStage, type OpeningApproval } from './services/autoPilotTypes';
+import { AUTO_PILOT_STAGES, type AutoPilotState, type AutoPilotStage } from './services/autoPilotTypes';
 import { editingRequest, type EditingPayload } from './services/editingApi';
 import { AutoPilotSettingsSchema, autoPilotSettingsForNewRun, isAncientDharmaShorts, narrationOptions, type AutoPilotSettings } from '../server/src/services/autopilot-settings';
 import { executeSupervisedStage, runPreflightSupervision } from './services/supervisor';
@@ -208,7 +208,6 @@ export default function App() {
   });
   const autoPilotAbortRef = useRef<AbortController | null>(null);
   const autoPilotPausedRef = useRef(false);
-  const approveOpeningRef = useRef<((approval: OpeningApproval) => void) | null>(null);
 
   function addAutoPilotLog(
     stage: AutoPilotStage,
@@ -268,15 +267,6 @@ export default function App() {
     } catch {}
   }
 
-  function handleAutoPilotOpeningEdit() {
-    autoPilotAbortRef.current?.abort();
-    autoPilotAbortRef.current = null;
-    setAutoPilotState(prev => ({ ...prev, openingReview: undefined, isActive: false, stage: 'error', stageIndex: 8,
-      statusMessage: 'Opening review saved. Edit and render in the timeline, then resume Auto-Pilot.' }));
-    setSelectedScriptId(autoPilotState.scriptId);
-    setTab('review');
-  }
-
   // Persist lightweight UI state so a refresh restores the workspace.
   useEffect(() => {
     saveUiState({
@@ -300,17 +290,13 @@ export default function App() {
   const scopeScripts = userScripts.filter(script => script.accountId === activeChannel.id && script.section === section);
 
   useEffect(() => {
-    if (autoPilotState.openingReview && autoPilotState.scopeKey !== scopeKey) autoPilotAbortRef.current?.abort();
-  }, [scopeKey, autoPilotState.scopeKey, autoPilotState.openingReview]);
-
-  useEffect(() => {
     // A refresh interrupts the browser orchestrator, but its saved stages remain usable.
     if (autoPilotAbortRef.current) return;
     try {
       const saved = readJson<AutoPilotState>(localStorage.getItem(`tubeflow:autopilot:${scopeKey}`));
       if (!saved || saved.scopeKey !== scopeKey || !saved.scriptId || !Array.isArray(saved.logs) || !Number.isInteger(saved.stageIndex)
         || saved.stageIndex < 0 || saved.stageIndex >= AUTO_PILOT_STAGES.length || saved.stage === 'completed') return;
-      setAutoPilotState({ ...saved, openingReview: undefined, isActive: false, isPaused: false, isMinimized: false, stage: 'error',
+      setAutoPilotState({ ...saved, isActive: false, isPaused: false, isMinimized: false, stage: 'error',
         statusMessage: saved.stage === 'error' ? saved.statusMessage : 'Production interrupted. Resume to continue from the saved stage.' });
     } catch { /* Storage may be disabled in this browser. */ }
   }, [scopeKey]);
@@ -425,6 +411,7 @@ export default function App() {
 
   async function generateScript(script: Script, topic: string, instructions: string, retention?: { plan: NonNullable<Script['retentionPlan']>; brief: string }) {
     const scriptId = script.id;
+    const duration = retention?.plan.targetDuration || script.duration || 30;
     const controller = new AbortController();
 
     generationAbortRef.current?.abort();
@@ -526,7 +513,7 @@ export default function App() {
           topic,
           template: template || script.howItWorks || '',
           instructions: [instructions, retention?.brief].filter(Boolean).join('\n\n'),
-          duration: script.duration || 30,
+          duration,
         }),
       });
 
@@ -589,7 +576,7 @@ export default function App() {
         template || script.howItWorks || '',
         topic,
         [instructions, retention?.brief].filter(Boolean).join('\n\n'),
-        script.duration || 30,
+        duration,
         researchData
       );
 
@@ -830,8 +817,8 @@ export default function App() {
     autoPilotPausedRef.current = false;
 
     const scriptId = initialScript.id;
-    const requiresOpeningReview = isAncientDharmaShorts(section, activeChannel);
-    const runSettings = AutoPilotSettingsSchema.parse(initialScript.autoPilotSettings || autoPilotSettingsForNewRun(initialScript, requiresOpeningReview));
+    const ancientDharmaShorts = isAncientDharmaShorts(section, activeChannel);
+    const runSettings = AutoPilotSettingsSchema.parse(initialScript.autoPilotSettings || autoPilotSettingsForNewRun(initialScript, ancientDharmaShorts));
     const resuming = resumeFrom !== undefined;
     let startStage = resumeFrom ?? 0;
     const originalInstructions = instructions;
@@ -934,7 +921,7 @@ export default function App() {
         if (startStage >= 2 && currentScript.youtubeExport?.uploadedVideoId) throw new Error('This production has already been exported to YouTube.');
         topic = startStage >= 2 ? currentScript.topicName || topic : topic;
         // Fall back only as far as a missing prerequisite requires.
-        if (requiresOpeningReview && startStage >= 8) {
+        if (ancientDharmaShorts && startStage >= 8) {
           const renderResponse = await fetch(`/api/render/status/${encodeURIComponent(scriptId)}`, { signal: controller.signal });
           if (!renderResponse.ok) throw new Error('Could not check the current render. Resume to try again.');
           const render = await renderResponse.json();
@@ -942,16 +929,21 @@ export default function App() {
           resumeVideoUrl = latestVideo?.url || null;
           if (latestVideo && latestVideo.filename !== currentScript.retentionReview?.videoFilename) startStage = 8;
         }
-        startStage = Math.min(startStage, savedProductionStage(currentScript, requiresOpeningReview ? resumeVideoUrl : undefined));
+        startStage = Math.min(startStage, savedProductionStage(currentScript, ancientDharmaShorts ? resumeVideoUrl : undefined));
         if (startStage >= 8 && !resumeVideoUrl) startStage = 7;
-        if (startStage >= 9 && currentScript.retentionReview?.status !== 'passed') startStage = 8;
-        const reviewMatchesRender = !requiresOpeningReview || decodeURIComponent(resumeVideoUrl?.split('/').pop() || '') === currentScript.retentionReview?.videoFilename;
+        if (startStage >= 9 && (currentScript.retentionReview?.status !== 'passed'
+          || (ancientDharmaShorts && !currentScript.retentionReview.openingTitle))) startStage = 8;
+        const reviewMatchesRender = !ancientDharmaShorts || decodeURIComponent(resumeVideoUrl?.split('/').pop() || '') === currentScript.retentionReview?.videoFilename;
         if (startStage >= 8 && reviewMatchesRender && (hasReviewBlocker(currentScript.retentionReview) || (runSettings.captions !== 'off' && hasCaptionBlocker(currentScript.retentionReview)))) {
           startStage = 7;
           resumeVideoUrl = null;
           addAutoPilotLog('render_video', 'The saved MP4 had review findings. Rebuilding video composition before reviewing again.', 'info');
         }
-        if (currentScript.retentionPlan) retention = { plan: currentScript.retentionPlan, brief: autoPilotState.retentionBrief || `Viewer promise: ${currentScript.retentionPlan.viewerPromise}. Selected hook: ${currentScript.retentionPlan.hooks[currentScript.retentionPlan.selectedHookIndex].openingLine}` };
+        if (currentScript.retentionPlan) {
+          const plan = currentScript.retentionPlan;
+          const visualStory = plan.visualStory ? `\nProvisional visual beats: ${JSON.stringify(plan.visualStory)}. Keep the early answer, later turns and payoff visible. Revise any beat the research cannot support.` : '';
+          retention = { plan, brief: autoPilotState.retentionBrief || `Viewer promise: ${plan.viewerPromise}. Selected hook: ${plan.hooks[plan.selectedHookIndex].openingLine}${visualStory}` };
+        }
         patchScriptState(scriptId, currentScript);
         setAutoPilotState(prev => ({ ...prev, topic, renderedVideoUrl: startStage >= 8 ? resumeVideoUrl : null }));
         enterStage(AUTO_PILOT_STAGES[startStage].id);
@@ -1031,6 +1023,12 @@ export default function App() {
         setAutoPilotState(prev => ({ ...prev, retentionBrief: retention.brief }));
         addAutoPilotLog('plan_hooks', `Selected hook ${retention.plan.selectedHookIndex + 1}/3: ${retention.plan.hooks[retention.plan.selectedHookIndex].openingLine}`, 'success');
         addAutoPilotLog('plan_hooks', `Viewer promise: ${retention.plan.viewerPromise}`, 'info');
+        if (retention.plan.visualStory) {
+          const story = retention.plan.visualStory;
+          addAutoPilotLog('plan_hooks', `First answer: ${story.firstAnswer.discovery}`, 'info');
+          for (const turn of story.turns) addAutoPilotLog('plan_hooks', `Story turn: ${turn.discovery}`, 'info');
+          addAutoPilotLog('plan_hooks', `Payoff: ${story.payoff.discovery}`, 'info');
+        }
         setAutoPilotState(prev => ({ ...prev, stage: 'research_script', stageIndex: 1, progressPercent: 10 }));
       }
       // -------------------------------------------------------------
@@ -1519,7 +1517,7 @@ export default function App() {
             body: JSON.stringify({
               text: textToNarrate,
               scriptId,
-              conversational: Boolean(currentScript.conversational),
+              conversational: currentScript.conversational,
               ...voiceOptions,
             }),
             signal: controller.signal,
@@ -1548,7 +1546,7 @@ export default function App() {
             body: JSON.stringify({
               scriptId,
               ...voiceOptions,
-              conversational: Boolean(currentScript.conversational),
+              conversational: currentScript.conversational,
             }),
             signal: controller.signal,
           });
@@ -1793,7 +1791,7 @@ export default function App() {
             audioPath,
             presenter: runSettings.presenter?.enabled ? runSettings.presenter : { enabled: false },
             narration: currentScript.narration || '',
-            duration: currentScript.duration || 30,
+            duration: retention.plan.targetDuration || currentScript.duration || 30,
             resolution: section === 'shorts' ? { width: 1080, height: 1920 } : { width: 1920, height: 1080 },
             zoomFactor: runSettings.editing.mode === 'off' ? 1 : 1.15,
             transitionDuration: runSettings.editing.mode === 'off' ? 0 : section === 'shorts' ? 0.35 : 0.45,
@@ -1892,10 +1890,7 @@ export default function App() {
       const metadata = retention.plan;
       const exportSettings = initialScript.youtubeExport || {};
       const isShort = section === 'shorts';
-      const rawTitle = metadata.titles?.[0] || topic;
-      let finalTitle = isShort && !/#shorts\b/i.test(rawTitle)
-        ? (rawTitle.length > 92 ? `${rawTitle.slice(0, 92).trim()} #Shorts` : `${rawTitle.trim()} #Shorts`)
-        : rawTitle.trim();
+      const finalTitle = (metadata.titles?.[0] || topic).trim();
       const rawDesc = metadata.description || '';
       const finalDesc = isShort && !/#shorts\b/i.test(rawDesc)
         ? (rawDesc ? `${rawDesc.trim()}\n\n#Shorts` : '#Shorts')
@@ -1906,44 +1901,21 @@ export default function App() {
         : rawTags;
 
       let effectivePublishAt = runSettings.youtube.publishMode === 'schedule' ? runSettings.youtube.scheduledPublishAt : undefined;
-      if (requiresOpeningReview) {
-        const approval = await new Promise<OpeningApproval>((resolve, reject) => {
-          controller.signal.throwIfAborted();
-          const cancel = () => {
-            if (approveOpeningRef.current === approve) approveOpeningRef.current = null;
-            reject(controller.signal.reason);
-          };
-          const approve = (value: OpeningApproval) => {
-            controller.signal.removeEventListener('abort', cancel);
-            approveOpeningRef.current = null;
-            resolve(value);
-          };
-          approveOpeningRef.current = approve;
-          controller.signal.addEventListener('abort', cancel, { once: true });
-          setAutoPilotState(prev => ({ ...prev, isMinimized: false, progressPercent: 98,
-            statusMessage: 'Review the title and first 10 seconds to continue.',
-            openingReview: { title: finalTitle, videoUrl: finalVideoUrl!, visibility: runSettings.youtube.privacyStatus, publishAt: effectivePublishAt },
-          }));
-        });
-        await checkPauseOrAbort();
-        finalTitle = approval.title;
-        effectivePublishAt = approval.publishAt;
-        addAutoPilotLog('upload_youtube', 'Opening and title approved for YouTube export.', 'success');
-      } else if (effectivePublishAt) {
+      if (effectivePublishAt) {
         const parsedSchedule = Date.parse(effectivePublishAt);
         if (Number.isNaN(parsedSchedule) || parsedSchedule <= Date.now() + 5 * 60_000) {
           effectivePublishAt = new Date(Date.now() + 15 * 60_000).toISOString();
+          addAutoPilotLog('upload_youtube', `The original publish time is too close or has passed. Rescheduled to ${new Date(effectivePublishAt).toLocaleString()}.`, 'warn');
         }
       }
 
-      setAutoPilotState(prev => ({ ...prev, openingReview: undefined, progressPercent: 98,
+      setAutoPilotState(prev => ({ ...prev, progressPercent: 98,
         statusMessage: 'Exporting the reviewed video to YouTube...' }));
 
       const uploadResponse = await fetch('/api/youtube/upload', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ scriptId, videoFilename, autoPilot: true, isShort,
           title: finalTitle, description: finalDesc, tags: finalTags,
-          ...(requiresOpeningReview ? { openingReviewed: true } : {}),
           privacyStatus: runSettings.youtube.privacyStatus, categoryId: exportSettings.categoryId || '22',
           ...(effectivePublishAt ? { publishAt: effectivePublishAt } : {}),
         }),
@@ -1958,6 +1930,11 @@ export default function App() {
         uploadedVideoUrl: uploaded.videoUrl, uploadedAt: uploaded.uploadedAt,
       } });
       addAutoPilotLog('upload_youtube', `Exported to YouTube: ${uploaded.videoUrl}`, 'success');
+      if (uploaded.thumbnailStatus === 'failed') {
+        addAutoPilotLog('upload_youtube', 'Video uploaded, but YouTube rejected the custom thumbnail. Check thumbnail permissions in YouTube Studio.', 'warn');
+      } else if (uploaded.thumbnailStatus === 'applied') {
+        addAutoPilotLog('upload_youtube', 'Custom thumbnail uploaded.', 'success');
+      }
       addAutoPilotLog('upload_youtube', uploaded.topicHistorySaved
         ? 'Topic saved in this profile’s notes. Future topic searches will exclude it.'
         : 'Upload receipt saved. Topic notes will be recovered from the receipt before the next topic search.', uploaded.topicHistorySaved ? 'success' : 'warn');
@@ -1982,7 +1959,6 @@ export default function App() {
         addAutoPilotLog(activeStage, 'Auto-Pilot stopped by user. Manual control restored.', 'warn');
         setAutoPilotState((prev) => ({
           ...prev,
-          openingReview: undefined,
           isActive: false,
           statusMessage: 'Auto-Pilot stopped by user',
         }));
@@ -2045,9 +2021,9 @@ export default function App() {
       if (isAncientDharmaShorts(section, activeChannel)) {
         const settings = autoPilotSettingsForNewRun(s, true);
         if (targetSchedule) settings.youtube = { ...settings.youtube, scheduledPublishAt: targetSchedule, publishMode: 'schedule' };
-        const patch = { autoPilotSettings: settings, enableSubtitles: settings.captions !== 'off' };
+        const patch = { autoPilotSettings: settings, enableSubtitles: settings.captions !== 'off', presenter: settings.presenter, editingProjectId: null };
         if (!await persistScript(s.id, patch)) throw new Error('Could not save production settings.');
-        return runAutoPilotPipeline({ ...s, ...patch }, targetTopic || s.topicName || '', s.aiInstructions || '');
+        return runAutoPilotPipeline({ ...s, ...patch }, targetTopic ?? '', s.aiInstructions || '');
       }
       if (targetSchedule && s.autoPilotSettings?.youtube) {
         s.autoPilotSettings.youtube.scheduledPublishAt = targetSchedule;
@@ -2632,8 +2608,6 @@ export default function App() {
           onRetryProduction={autoPilotState.stage === 'error' && autoPilotScript
             ? () => { void runAutoPilotPipeline(autoPilotScript, autoPilotState.topic, autoPilotState.instructions || '', autoPilotState.stageIndex, autoPilotState.renderedVideoUrl); }
             : undefined}
-          onApproveOpening={approval => approveOpeningRef.current?.(approval)}
-          onEditOpening={handleAutoPilotOpeningEdit}
           onNavigateTab={(targetTab) => setTab(targetTab)}
         />
       )}

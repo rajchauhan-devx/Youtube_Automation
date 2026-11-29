@@ -30,6 +30,10 @@ export interface ProfileTheme {
 
 /** Color/typography theming per channel profile. */
 export const PROFILE_THEMES: Record<ChannelProfileKey, ProfileTheme> = {
+  rule_zero: {
+    primary: '#54BFA4', secondary: '#236857', accent: '#E4B554', glow: 'rgba(84,191,164,0.4)',
+    fontMono: "'JetBrains Mono', monospace", fontDisplay: "'Inter', sans-serif", labelPrefix: 'RULE // ',
+  },
   ancient_dharma: {
     primary: '#FDE047',
     secondary: '#D97706',
@@ -84,6 +88,12 @@ export interface ChannelUiMeta {
 }
 
 const CHANNEL_UI_DATA: Record<ChannelProfileKey, Omit<ChannelUiMeta, 'key'>> = {
+  rule_zero: {
+    name: 'Rule Zero', subname: 'Original animated fiction', badge: 'RULE ZERO', tag: '2D Microdrama',
+    themeColor: 'text-teal-400', accentBorder: 'border-teal-400/60', badgeBg: 'bg-teal-500/20',
+    activeBg: 'from-teal-950/40 via-surface to-surface', dotColor: 'bg-teal-400',
+    desc: 'One impossible rule and an ordinary person facing its consequences.',
+  },
   ancient_dharma: {
     name: 'Ancient Dharma',
     subname: 'Epics, Mahabharata & Dharma',
@@ -150,6 +160,10 @@ export interface ProfileIdentityFallback {
 }
 
 export const PROFILE_IDENTITY_FALLBACKS: Record<ChannelProfileKey, ProfileIdentityFallback> = {
+  rule_zero: {
+    id: 'acct_3ea89878-0f41-4dc9-86e5-3f55cda46ef7', name: 'Rule Zero', color: '#54BFA4',
+    avatar: 'RZ', youtubeChannelTitle: 'Rule Zero',
+  },
   ancient_dharma: {
     id: 'default',
     name: 'Ancient Dharma',
@@ -195,6 +209,12 @@ export interface ChannelLoraConfig {
 
 /** Single source of truth for per-profile LoRA image generation models and prompts. */
 export const CHANNEL_LORA_CONFIG: Record<ChannelProfileKey, ChannelLoraConfig> = {
+  rule_zero: {
+    channelKey: 'rule_zero', channelLabel: 'Rule Zero', loraTitle: 'Grounded 2D fiction',
+    loraFileName: '', fallbackLoraFileName: '', strengthModel: 0, strengthClip: 0, triggerToken: '',
+    styleDna: 'Grounded hand-drawn 2D characters, consistent shapes, clear silhouettes and staging.',
+    narrativeDna: 'Demonstrate one impossible rule through the decision of an ordinary protagonist.',
+  },
   ancient_dharma: {
     channelKey: 'ancient_dharma',
     channelLabel: 'Ancient Dharma',

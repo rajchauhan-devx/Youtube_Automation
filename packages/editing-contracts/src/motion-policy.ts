@@ -6,7 +6,7 @@
  * ChannelMotionPolicyKey.
  */
 
-export type ChannelProfileKey = 'ancient_dharma' | 'against_the_odds' | 'talvora' | 'blender_3d';
+export type ChannelProfileKey = 'ancient_dharma' | 'against_the_odds' | 'talvora' | 'blender_3d' | 'rule_zero';
 export type ChannelMotionPolicyKey = ChannelProfileKey | 'documentary_standard';
 
 export const CHANNEL_PROFILE_KEYS: ChannelProfileKey[] = [
@@ -14,6 +14,7 @@ export const CHANNEL_PROFILE_KEYS: ChannelProfileKey[] = [
   'against_the_odds',
   'talvora',
   'blender_3d',
+  'rule_zero',
 ];
 
 export const MOTION_POLICY_KEYS: ChannelMotionPolicyKey[] = [
@@ -21,6 +22,7 @@ export const MOTION_POLICY_KEYS: ChannelMotionPolicyKey[] = [
   'against_the_odds',
   'talvora',
   'blender_3d',
+  'rule_zero',
   'documentary_standard',
 ];
 
@@ -61,6 +63,10 @@ export function detectChannelMotionKey(
     identity = `${input.id || ''} ${input.name || ''} ${input.youtubeChannelTitle || ''}`.toLowerCase();
     sourceContext = (input.sourceContext || '').toLowerCase();
   }
+
+  if (/rule[ _-]?zero|zero[ _-]?rule|3ea89878/.test(identity)) return 'rule_zero';
+  if (/c0316a84|taleora/.test(identity)) return 'talvora';
+  if (BLENDER_3D_REGEX.test(identity)) return 'blender_3d';
 
   // 1. Direct Ancient Dharma detection (identity or source context when not conflicting with other profiles)
   const isAncient = ANCIENT_DHARMA_REGEX.test(identity) ||
@@ -152,6 +158,8 @@ export function getChannelMotionPolicy(
     ? 'Ancient India: restrained historical and devotional visual language, warm stone, muted saffron, burnished gold and ivory. Legible Devanagari typography, gentle ink-line or carved-line reveals and calm holds. No modern HUDs, radar, neon, dashboards, digital counters, scanning grids, glitch effects, typewriter terminals or fake ancient inscriptions. Do not add religious motifs unsupported by the scene. Prefer a soft brush-like reveal or silence; no electronic pings, alarms or mechanical ratchets.'
     : key === 'against_the_odds'
     ? 'Against the Odds: restrained documentary annotation. Technical diagrams and mechanical accents only when the narrated survival mechanism warrants them; keep the human subject and real image dominant.'
+    : key === 'rule_zero'
+    ? 'Rule Zero: grounded original 2D fiction. Demonstrate one impossible rule through an observable consequence for an ordinary person. Maintain the drawing style and world rules through the payoff.'
     : key === 'talvora'
     ? 'Talvora: atmospheric cinematic drama and romantic suspense. Moody nocturnal ambient lighting, warm amber and rose-gold accents, elegant modern serif and sans typography, subtle cinematic letterboxing, emotional focus on adult character expressions and relationship turning points. No garish neon or technical HUDs.'
     : key === 'blender_3d'

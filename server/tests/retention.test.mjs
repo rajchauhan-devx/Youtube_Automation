@@ -45,6 +45,12 @@ const planResult = { structure: 'Question → authentic story → insight', view
   selectedHookIndex: 0, titles: ['Why Hanuman Forgot His Strength', 'A Reminder at the Ocean', 'Hanuman and Jambavan'],
   thumbnailConcept: 'A detailed traditional painting of Hanuman listening to Jambavan beside the sea; no text or logos.', description: 'An account of the traditional story.', tags: ['Hanuman', 'Dharma'], musicMood: 'calm' };
 const fullPlan = { ...planResult, version: 1, topic: 'Hanuman’s forgotten strength', createdAt: '2026-10-19', memoryEvidence: 'No observations yet.' };
+const visualStory = { approach: 'action-and-reaction',
+  firstAnswer: { discovery: 'Jambavan is the one who speaks up.', visual: 'Jambavan steps forward.' },
+  turns: [{ discovery: 'He reminds Hanuman what he has already done.', visual: 'Hanuman stops looking at the shore and looks up.' }],
+  payoff: { discovery: 'Hanuman is ready to act.', visual: 'Hanuman rises and faces the ocean.' },
+};
+const visualPlanResult = { ...planResult, visualStory };
 const editedResult = { notes: ['Removed the generic greeting.', 'Made the opening question immediate.'], scenes: sourcePlan.scenes.map((scene, index) => ({
   sceneId: scene.id, narration: index === 0 ? planResult.hooks[0].openingLine : scene.narration,
   imagePrompt: scene.imagePrompt, purpose: index === 0 ? 'Pose the question' : 'Resolve the promised question', motion: 'hold', transition: 'cut',
@@ -74,33 +80,80 @@ test('profile-specific structures and performance memory use comparable, suffici
 test('hook planning produces exactly three distinct candidates and honest packaging before generation', async () => {
   const originalFetch = globalThis.fetch;
   let payload;
-  globalThis.fetch = async (url, options) => { payload = JSON.parse(options.body); return fakeModel(planResult)(url, options); };
+  globalThis.fetch = async (url, options) => { payload = JSON.parse(options.body); return fakeModel(visualPlanResult)(url, options); };
   const options = { topic: fullPlan.topic, template: 'An authentic traditional story in Hindi.', instructions: 'Keep facts and tradition distinct.', duration: 60, model: 'gemini-test', apiKey: 'fixture' };
   try {
     const planned = await retention.createRetentionPlan(options);
     assert.equal(planned.hooks.length, 3);
     assert.equal(planned.musicMood, 'calm');
     assert.match(payload.contents[0].parts[0].text, /BEFORE the script/);
-    assert.match(payload.contents.at(-1).parts[0].text, /one clear question/);
+    assert.match(payload.contents.flatMap(message => message.parts.map(part => part.text)).join('\n'), /one clear question/);
+    assert.match(payload.contents.at(-1).parts[0].text, /middle turn/);
     assert.equal(planned.openingTarget, 'first-ten-seconds');
+    assert.equal(planned.targetDuration, 60);
+    assert.deepEqual(planned.visualStory, visualStory);
     assert.ok(payload.generationConfig.responseJsonSchema, 'Gemini receives the actual hook response schema');
     assert.match(retention.retentionBrief(planned), /Why did Hanuman forget/);
-    assert.match(retention.retentionBrief(planned), /before the CTA/);
+    assert.match(retention.retentionBrief(planned), /without a spoken CTA/);
+    assert.match(retention.retentionBrief(planned), /60 seconds of finished narration/);
     assert.match(retention.retentionBrief(planned), /a concrete part of the answer/);
-    globalThis.fetch = fakeModel({ ...planResult, hooks: planResult.hooks.map(({ reason, ...hook }) => hook) });
+    assert.match(retention.retentionBrief(planned), /Story turn 1: He reminds Hanuman/);
+    globalThis.fetch = fakeModel({ ...visualPlanResult, hooks: planResult.hooks.map(({ reason, ...hook }) => hook) });
     const withoutReasons = await retention.createRetentionPlan(options);
     assert.ok(withoutReasons.hooks.every(hook => hook.reason === ''), 'missing editorial explanations must not halt a valid production');
     let attempts = 0;
     globalThis.fetch = (url, input) => {
       attempts++;
-      if (attempts === 1) return fakeModel({ ...planResult, viewerPromise: undefined })(url, input);
+      if (attempts === 1) return fakeModel(planResult)(url, input);
       assert.match(JSON.parse(input.body).contents.at(-1).parts[0].text, /Repair the JSON/);
-      return fakeModel(planResult)(url, input);
+      return fakeModel(visualPlanResult)(url, input);
     };
     assert.equal((await retention.createRetentionPlan(options)).viewerPromise, planResult.viewerPromise);
     assert.equal(attempts, 2, 'a required production field gets one bounded repair');
-    globalThis.fetch = fakeModel({ ...planResult, hooks: [planResult.hooks[0], planResult.hooks[0], planResult.hooks[2]] });
+    globalThis.fetch = fakeModel({ ...visualPlanResult, hooks: [planResult.hooks[0], planResult.hooks[0], planResult.hooks[2]] });
     await assert.rejects(retention.createRetentionPlan(options), /duplicate openings/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('Ancient Dharma long and mixed runs receive their own visual story plan, while other channels can use the existing plan', async () => {
+  const originalFetch = globalThis.fetch;
+  let sent;
+  const longerStory = { ...visualStory, approach: 'choice-and-consequence', turns: [...visualStory.turns, { discovery: 'Hanuman makes a choice.', visual: 'He turns toward the ocean.' }] };
+  const options = { topic: fullPlan.topic, template: '', instructions: '', duration: 300, model: 'gemini-test', apiKey: 'fixture' };
+  try {
+    globalThis.fetch = (url, input) => { sent = JSON.parse(input.body); return fakeModel({ ...planResult, visualStory: longerStory })(url, input); };
+    for (const profile of ['long', 'mixed']) {
+      const plan = await ws.workspaceContext.run(scope('default', profile), () => retention.createRetentionPlan(options));
+      assert.deepEqual(plan.visualStory, longerStory);
+      assert.equal(plan.targetDuration, undefined);
+      assert.match(sent.contents.at(-1).parts[0].text, /within the first thirty seconds/);
+    }
+    globalThis.fetch = fakeModel(planResult);
+    const other = await ws.workspaceContext.run(scope(odds.id, 'long'), () => retention.createRetentionPlan(options));
+    assert.equal(other.visualStory, undefined);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('story editing marks the early answer, later discovery and payoff for final review', async () => {
+  const originalFetch = globalThis.fetch;
+  const moreScenes = { ...sourcePlan, scenes: [sourcePlan.scenes[0], { ...sourcePlan.scenes[1], id: 'turn' }, sourcePlan.scenes[1]] };
+  const marked = [
+    { ...editedResult.scenes[0], storyBeat: 'first-answer' },
+    { ...editedResult.scenes[1], sceneId: 'turn', storyBeat: 'story-turn' },
+    { ...editedResult.scenes[1], storyBeat: 'payoff' },
+  ];
+  let attempts = 0;
+  globalThis.fetch = (url, input) => {
+    attempts++;
+    const scenes = attempts === 1 ? marked.map(({ storyBeat, ...scene }) => scene) : marked;
+    return fakeModel({ ...editedResult, scenes })(url, input);
+  };
+  try {
+    const plan = { ...fullPlan, visualStory };
+    const edit = await retention.editForRetention({ raw: JSON.stringify(moreScenes), template: 'Image-only documentary', research: '', plan, duration: 35, model: 'gemini-test', apiKey: 'fixture' });
+    assert.equal(attempts, 2);
+    assert.deepEqual(edit.sceneDirections.map(scene => [scene.sceneId, scene.storyBeat]), [['opening', 'first-answer'], ['turn', 'story-turn'], ['payoff', 'payoff']]);
+    assert.equal(retention.productionMemory({ retentionPlan: plan, retentionEdit: edit, scenePlan: edit.plan }, 35).visualApproach, visualStory.approach);
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -225,6 +278,48 @@ test('performance sync is channel-bound, persists reports and preserves observat
   } finally { google.youtube = originalYoutube; google.youtubeAnalytics = originalAnalytics; }
 });
 
+test('Ancient Dharma refresh distinguishes scheduled and unavailable uploads and maps dips using the published runtime', async () => {
+  const account = accounts.createAccount('Ancient Dharma Shorts');
+  const originalYoutube = google.youtube;
+  const originalAnalytics = google.youtubeAnalytics;
+  accounts.atomicJson(accounts.tokenPath(account.id), { access_token: 'dharma-token' });
+  const production = { hook: 'Opening', structure: 'Story', title: 'Title', duration: 60, musicMood: 'calm', scenes: [
+    { sceneId: 'opening', start: 0, end: 7, purpose: 'Opening' },
+    { sceneId: 'answer', start: 7, end: 81, purpose: 'Answer' },
+  ] };
+  google.youtube = () => ({ channels: { list: async () => ({ data: { items: [{ id: 'dharma-channel' }] } }) },
+    videos: { list: async ({ id }) => {
+      assert.deepEqual(id, ['public-id', 'scheduled-id', 'missing-id']);
+      return { data: { items: [
+        { id: 'public-id', status: { privacyStatus: 'public' }, snippet: { publishedAt: '2025-01-08T12:00:00Z' }, contentDetails: { duration: 'PT1M21S' } },
+        { id: 'scheduled-id', status: { privacyStatus: 'private', publishAt: '2027-01-04T12:00:00Z' } },
+      ] } };
+    } } });
+  google.youtubeAnalytics = () => ({ reports: { query: async options => {
+    assert.equal(options.filters, 'video==public-id');
+    assert.equal(options.startDate, '2025-01-08');
+    return { data: options.dimensions
+      ? { columnHeaders: [{ name: 'elapsedVideoTimeRatio' }, { name: 'audienceWatchRatio' }], rows: [[0.05, 1], [0.1, 0.7]] }
+      : { columnHeaders: ['views', 'averageViewDuration', 'averageViewPercentage', 'engagedViews', 'shares'].map(name => ({ name })), rows: [[200, 30, 37, 120, 3]] } };
+  } } });
+  try {
+    await ws.workspaceContext.run(scope(account.id), async () => {
+      for (const videoId of ['public-id', 'scheduled-id', 'missing-id']) notes.recordUploadedTopic({ topic: videoId, scriptId: 'short', profile: 'shorts', videoId,
+        videoUrl: `https://youtu.be/${videoId}`, uploadedAt: '2025-01-01T12:00:00Z', production });
+      const result = await analytics.syncRetentionPerformance(true);
+      assert.equal(result.updated, 1);
+      const [published, scheduled, missing] = notes.readTopicNotes().topics;
+      assert.equal(published.production.duration, 81);
+      assert.equal(published.performance.dips[0].sceneId, 'answer');
+      assert.equal(published.performance.engagedViews, 120);
+      assert.equal(published.performance.shares, 3);
+      assert.equal(scheduled.youtubeAvailability.status, 'scheduled');
+      assert.equal(missing.youtubeAvailability.status, 'unavailable');
+      assert.equal(missing.performance, undefined);
+    });
+  } finally { google.youtube = originalYoutube; google.youtubeAnalytics = originalAnalytics; }
+});
+
 test('HTTP editing preserves the source; extraction uses only a matching edited version', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url, options) => String(url).startsWith('https://generativelanguage') ? fakeModel(editedResult)(url, options) : originalFetch(url, options);
@@ -252,16 +347,25 @@ test('final review sends actual rendered frames and mixed audio; rejects blocker
   fs.mkdirSync(output, { recursive: true });
   const file = path.join(output, 'final.mp4');
   await runMedia('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=blue:s=160x90:r=10:d=2', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', file]);
-  const script = { id: 'review-story', topicName: fullPlan.topic, retentionPlan: fullPlan, retentionEdit: { sceneDirections: [] }, scenePlan: sourcePlan,
+  const script = { id: 'review-story', topicName: fullPlan.topic, retentionPlan: { ...fullPlan, visualStory }, retentionEdit: { sceneDirections: editedResult.scenes.map((scene, index) => ({
+    ...scene, storyBeat: index === 0 ? 'first-answer' : 'payoff',
+  })) }, scenePlan: sourcePlan,
     narration: 'An intelligible narration.', generatedAudio: [{ url: '/voice.wav' }], generatedImages: [{ index: 0, url: '/first.png' }, { index: 1, url: '/second.png' }] };
   store.add('scripts', script);
   accounts.atomicJson(`${file}.json`, { revision: renderRevision(script.id) });
   const originalFetch = globalThis.fetch;
+  const reviewedBeats = new Set();
   let block = false, reviewCalls = 0, captionBlock = false, permanentError = false;
   globalThis.fetch = async (_url, options) => {
     if (++reviewCalls === 1) return new Response('Temporarily overloaded', { status: 503 });
     if (permanentError) return new Response('Invalid credentials', { status: 401 });
     const body = JSON.parse(options.body);
+    for (const part of body.contents[0].parts) {
+      if (!part.text?.startsWith('{"visualApproach"')) continue;
+      const review = JSON.parse(part.text);
+      assert.equal(review.visualApproach, 'action-and-reaction');
+      for (const beat of review.storyBeats) reviewedBeats.add(beat.beat);
+    }
     const images = body.contents[0].parts.filter(part => part.inlineData?.mimeType === 'image/jpeg');
     const audio = body.contents[0].parts.filter(part => part.inlineData?.mimeType === 'audio/mp3');
     const clips = body.contents[0].parts.filter(part => part.inlineData?.mimeType === 'video/mp4');
@@ -275,6 +379,7 @@ test('final review sends actual rendered frames and mixed audio; rejects blocker
   };
   try {
     const passed = await reviewRenderedVideo(script, 'final.mp4', 'fixture');
+    assert.deepEqual([...reviewedBeats], ['first-answer', 'payoff']);
     assert.equal(reviewCalls, Math.ceil(passed.sampleTimes.length / 6) + 1, 'transient overload retries only its batch');
     assert.equal(passed.status, 'passed');
     assert.equal(passed.videoFilename, 'final.mp4');
@@ -298,29 +403,41 @@ test('final review sends actual rendered frames and mixed audio; rejects blocker
     await assert.rejects(reviewRenderedVideo({ ...script, generatedImages: [] }, 'final.mp4', 'fixture'), /missing its visual/);
     // Exercise the upload gate over HTTP, including exact-render invalidation.
     const originalYoutube = google.youtube;
-    let uploads = 0;
+    let uploads = 0, covers = 0;
     google.youtube = () => ({ channels: { list: async () => ({ data: { items: [{ id: 'review-channel' }] } }) },
-      videos: { insert: async options => { for await (const _chunk of options.media.body) { /* consume fixture */ } uploads++; return { data: { id: 'review-approved-video' } }; } } });
+      videos: { insert: async options => { for await (const _chunk of options.media.body) { /* consume fixture */ } uploads++; return { data: { id: 'review-approved-video' } }; } },
+      thumbnails: { set: async options => {
+        assert.equal(options.videoId, 'review-approved-video');
+        assert.equal(options.media.mimeType, 'image/jpeg');
+        const chunks = [];
+        for await (const chunk of options.media.body) chunks.push(chunk);
+        assert.equal(Buffer.concat(chunks).toString(), 'cover fixture');
+        covers++;
+      } } });
+    fs.writeFileSync(path.join(path.dirname(file), 'cover.jpg'), 'cover fixture');
     accounts.atomicJson(accounts.tokenPath('default'), { access_token: 'fixture' });
     const app = express(); app.use(express.json()); app.use('/api/accounts/:accountId/profiles/:profile', workspacesRouter);
     const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
-    const upload = (openingReviewed = false) => originalFetch(`http://127.0.0.1:${server.address().port}/api/accounts/default/profiles/shorts/youtube/upload`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scriptId: script.id, videoFilename: 'final.mp4', title: fullPlan.titles[0], autoPilot: true, openingReviewed }),
+    const upload = (title = fullPlan.titles[0]) => originalFetch(`http://127.0.0.1:${server.address().port}/api/accounts/default/profiles/shorts/youtube/upload`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scriptId: script.id, videoFilename: 'final.mp4', title, autoPilot: true, thumbnailFilename: 'cover.jpg' }),
     });
     try {
       store.add('scripts', { ...script, retentionReview: passed });
-      assert.equal((await upload(true)).status, 409, 'a replaced render invalidates an earlier passing review');
+      assert.equal((await upload()).status, 409, 'a replaced render invalidates an earlier passing review');
       assert.equal(uploads, 0);
       block = false;
       const refreshed = await reviewRenderedVideo(script, 'final.mp4', 'fixture');
       store.add('scripts', { ...script, retentionReview: refreshed });
-      const unapproved = await upload();
-      assert.equal(unapproved.status, 409);
-      assert.match(await unapproved.text(), /approve the opening and YouTube title/);
+      const changedTitle = await upload('A different title');
+      assert.equal(changedTitle.status, 409);
+      assert.match(await changedTitle.text(), /passing opening review for this exact YouTube title/);
       assert.equal(uploads, 0);
-      const uploaded = await upload(true);
+      const uploaded = await upload();
       assert.equal(uploaded.status, 200, await uploaded.clone().text());
+      assert.equal((await uploaded.json()).thumbnailStatus, 'applied');
+      assert.equal((await (await upload()).json()).thumbnailStatus, 'applied');
       assert.equal(uploads, 1);
+      assert.equal(covers, 1);
       const memory = notes.readTopicNotes().topics.find(topic => topic.videoId === 'review-approved-video');
       assert.equal(memory.production.hook, fullPlan.hooks[0].openingLine);
       assert.ok(memory.production.duration >= 2 && memory.production.duration < 2.2);

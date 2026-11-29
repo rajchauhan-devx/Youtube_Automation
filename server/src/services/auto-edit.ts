@@ -130,7 +130,7 @@ export function captionPhrases(text: string, wordsPerPhrase: number) {
   return phrases;
 }
 
-export function autoEditAss(narration: string, duration: number, _title: string, width: number, height: number, settings: EditingSettings, captions: boolean) {
+export function autoEditAss(narration: string, duration: number, _title: string, width: number, height: number, settings: EditingSettings, captions: boolean, wordStarts?: (number|null)[], sceneStart = 0) {
   const isPortrait = height > width;
   const size = Math.max(14, Math.round(height * (isPortrait ? 0.034 : 0.037)));
   const margin = Math.round(width * (isPortrait ? 0.08 : 0.09));
@@ -142,8 +142,13 @@ export function autoEditAss(narration: string, duration: number, _title: string,
     const phrases = captionPhrases(narration, settings.captionWords);
     const total = phrases.reduce((sum, phrase) => sum + phrase.length, 0);
     let cursor = 0;
-    for (const phrase of phrases) {
-      const end = cursor + duration * phrase.length / Math.max(1, total);
+    let estimated = 0, tokenIndex = 0;
+    for (const [phraseIndex, phrase] of phrases.entries()) {
+      estimated += duration * phrase.length / Math.max(1, total);
+      tokenIndex += phrase.normalize('NFC').match(/[\p{L}\p{M}\p{N}]+/gu)?.length || 0;
+      const anchor = wordStarts?.[tokenIndex];
+      const measured = typeof anchor === 'number' ? anchor - sceneStart : NaN;
+      const end = phraseIndex === phrases.length - 1 ? duration : (measured > cursor && measured < duration ? measured : Math.min(duration,Math.max(cursor,estimated)));
       lines.push(`Dialogue: 0,${assTime(cursor)},${assTime(end)},Caption,,0,0,0,,{\\fad(80,80)}${phrase}`);
       cursor = end;
     }

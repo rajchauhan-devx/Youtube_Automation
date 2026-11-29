@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { isCurrentRender } from '../services/render-revision.js';
+import { isCurrentRender, readRenderMetadata } from '../services/render-revision.js';
 import fs from 'fs';
 import path from 'path';
 import { google } from 'googleapis';
@@ -7,17 +7,64 @@ import { chat, getGeminiApiKey } from '../services/gemini.js';
 import { youtubeAuthRouter } from './youtube-auth.js';
 import { createOAuth2Client, verifyChannel } from '../services/youtube-auth.js';
 import { tokenPath, atomicJson, getAccount } from '../services/accounts.js';
-import { currentWorkspace, generatedDir, outputDir } from '../services/workspace.js';
+import { currentWorkspace, generatedDir, mediaUrl, outputDir, workspaceKey } from '../services/workspace.js';
 import { safeSegment, containedFile } from '../services/paths.js';
 import { store } from '../services/store.js';
 import { recordUploadedTopic, syncTopicNotes } from '../services/topic-notes.js';
-import { productionHash, productionMemory } from '../services/retention.js';
+import { productionHash, productionMemory, responseHash, shortUploadTitle } from '../services/retention.js';
 import { renderFileHash } from '../services/retention-review.js';
 import { claimUpload, uploadStatus, reconcileUpload, retryUncertainUpload, UploadConflict } from '../services/upload-jobs.js';
 import { isAncientDharmaShorts } from '../services/autopilot-settings.js';
+import { generateGoogleImage } from '../services/google-image.js';
+import { runMedia } from '../services/media-process.js';
+import { randomUUID } from 'node:crypto';
 
 export const youtubeRouter = Router();
 youtubeRouter.use(youtubeAuthRouter);
+const pendingCovers = new Map<string, Promise<string>>();
+
+async function longThumbnail(scriptId: string, prompt: string, regenerate = false): Promise<string> {
+  const direction = 'Generate a landscape 16:9 YouTube thumbnail with one clear focal point, readable at phone size. Match the story promise. Use a single composition, clear subject separation, and no accidental lettering or logos.';
+  const file = `youtube-cover-${responseHash(direction + prompt).slice(0, 24)}.jpg`;
+  const dir = containedFile(generatedDir(), scriptId);
+  const target = containedFile(dir, file);
+  const key = workspaceKey(scriptId + ':' + file);
+  const pending = pendingCovers.get(key);
+  if (pending) return pending;
+  if (!regenerate && fs.existsSync(target)) return file;
+  const task = (async () => {
+    const generated = await generateGoogleImage({ scriptId, index: 0, prompt: prompt + '\n' + direction, aspectRatio: '16:9', filePrefix: 'youtube-cover-source', assetOnly: true });
+    const temporary = containedFile(dir, `cover-${randomUUID()}.jpg`);
+    try {
+      await runMedia('ffmpeg', ['-v', 'error', '-y', '-i', containedFile(dir, generated.fileName), '-frames:v', '1',
+        '-vf', 'scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,setsar=1', '-q:v', '4', temporary]);
+      fs.renameSync(temporary, target);
+      return file;
+    } finally {
+      fs.rmSync(temporary, { force: true });
+    }
+  })();
+  pendingCovers.set(key, task);
+  try { return await task; } finally { pendingCovers.delete(key); }
+}
+
+youtubeRouter.post('/thumbnail', async (req, res) => {
+  const { scriptId, regenerate } = req.body || {};
+  if (currentWorkspace().profile !== 'long' || !safeSegment(scriptId)) {
+    res.status(400).json({ error: 'Choose a long-video script.' }); return;
+  }
+  const prompt = store.getById<any>('scripts', scriptId)?.scenePlan?.thumbnailPrompt;
+  if (typeof prompt !== 'string' || !prompt.trim()) {
+    res.status(422).json({ error: 'Extract the long-video script to get its thumbnail prompt.' }); return;
+  }
+  try {
+    const filename = await longThumbnail(scriptId, prompt, regenerate === true);
+    res.json({ filename, url: mediaUrl(`generate/file/${scriptId}/${filename}`) });
+  } catch {
+    res.status(502).json({ error: 'Could not generate the thumbnail. Check your image provider and try again.' });
+  }
+});
+
 function getApiKey(req: import('express').Request): string {
   return getGeminiApiKey(req.get('x-api-key'));
 }
@@ -180,8 +227,10 @@ youtubeRouter.post('/upload', async (req, res) => {
     || script.retentionReview.productionHash !== productionHash(script))) {
     res.status(409).json({ error: 'Auto-Pilot requires a passing review of this exact production and render before YouTube upload.' }); return;
   }
-  if (req.body?.autoPilot === true && isAncientDharmaShorts(currentWorkspace().profile, getAccount(accountId)) && req.body.openingReviewed !== true) {
-    res.status(409).json({ error: 'Review and approve the opening and YouTube title before uploading this Short.' }); return;
+  const isShortWorkspace = currentWorkspace().profile === 'shorts' || req.body?.isShort === true;
+  const uploadTitle = isShortWorkspace ? shortUploadTitle(title) : title.trim();
+  if (req.body?.autoPilot === true && isAncientDharmaShorts(currentWorkspace().profile, getAccount(accountId)) && script.retentionReview.openingTitle !== uploadTitle) {
+    res.status(409).json({ error: 'Auto-Pilot requires a passing opening review for this exact YouTube title.' }); return;
   }
   // Check that history can be read before making an external upload.
   syncTopicNotes();
@@ -190,18 +239,15 @@ youtubeRouter.post('/upload', async (req, res) => {
     upload = await claimUpload(videoPath, scriptId, destination.id!);
     if (upload.replay) { res.json({ ...upload.replay, reused: true }); return; }
     const youtube = google.youtube({ version: 'v3', auth: client });
-    const fileSize = fs.statSync(videoPath).size;
-
-    const isShortWorkspace = currentWorkspace().profile === 'shorts' || req.body?.isShort === true;
-
-    let uploadTitle = title.trim();
-    if (isShortWorkspace && !/#shorts\b/i.test(uploadTitle)) {
-      if (uploadTitle.length + 8 > 100) {
-        uploadTitle = `${uploadTitle.slice(0, 92).trim()} #Shorts`;
-      } else {
-        uploadTitle = `${uploadTitle} #Shorts`;
-      }
+    let cover = safeThumbnail;
+    if (thumbnailFilename != null && !cover) throw new Error('Select a valid PNG or JPEG thumbnail.');
+    if (!cover && currentWorkspace().profile === 'long' && script.scenePlan?.thumbnailPrompt?.trim()) {
+      try { cover = await longThumbnail(scriptId, script.scenePlan.thumbnailPrompt); }
+      catch { throw new Error('The video has not been sent. Thumbnail generation failed. Check the configured image provider or choose an existing image.'); }
     }
+    const thumbPath = cover && [genScriptDir, outputScriptDir].map(dir => containedFile(dir, cover)).find(file => fs.existsSync(file) && fs.statSync(file).isFile());
+    if (cover && !thumbPath) throw new Error('The selected thumbnail no longer exists. Select an available image.');
+    const fileSize = fs.statSync(videoPath).size;
 
     let uploadDescription = description.trim();
     if (isShortWorkspace && !/#shorts\b/i.test(uploadDescription)) {
@@ -226,6 +272,15 @@ youtubeRouter.post('/upload', async (req, res) => {
       snippetPayload.categoryId = String(categoryId);
     }
 
+    const renderDuration = readRenderMetadata(`${videoPath}.json`).duration;
+    const reviewedDuration = script.retentionReview?.videoFilename === videoFilename && script.retentionReview.renderHash === renderFileHash(videoPath)
+      ? script.retentionReview.duration : undefined;
+    const production = productionMemory(script, reviewedDuration || renderDuration || script.duration || 30);
+    if (production) production.title = uploadTitle;
+    if (req.body?.autoPilot === true && (!reviewedDuration
+      || productionHash(store.getById<any>('scripts', scriptId) || {}) !== script.retentionReview.productionHash)) {
+      throw new UploadConflict('REVIEW_STALE', 'The production or render changed during upload preparation. Review the current video again.');
+    }
     upload.sending!();
     const response = await youtube.videos.insert({
       part: ['snippet', 'status'],
@@ -250,8 +305,6 @@ youtubeRouter.post('/upload', async (req, res) => {
     const videoUrl = isShortWorkspace ? `https://www.youtube.com/shorts/${videoId}` : `https://youtu.be/${videoId}`;
     const uploadedAt = new Date().toISOString();
     const topic = script.topicName?.trim() || uploadTitle.trim();
-    const production = productionMemory(script, script.retentionReview?.duration || script.duration || 30);
-    if (production) production.title = uploadTitle;
     const effectivePrivacy = validatedPublishAt ? 'private' : (['public', 'unlisted', 'private'].includes(privacyStatus) ? privacyStatus : 'private');
     const uploadResult = { accountId, channelId: destination.id, success: true, topicHistorySaved: false, videoId, videoUrl, title: uploadTitle,
       privacyStatus: effectivePrivacy, scheduled: Boolean(validatedPublishAt), publishAt: validatedPublishAt, uploadedAt };
@@ -276,30 +329,22 @@ youtubeRouter.post('/upload', async (req, res) => {
     console.log(`YouTube upload successful! Video URL: ${videoUrl}`);
 
     // Optional Thumbnail Upload if provided
-    if (safeThumbnail) {
-      const thumbPath = fs.existsSync(path.join(genScriptDir, safeThumbnail))
-        ? path.join(genScriptDir, safeThumbnail)
-        : fs.existsSync(path.join(outputScriptDir, safeThumbnail))
-        ? path.join(outputScriptDir, safeThumbnail)
-        : null;
-
-      if (thumbPath) {
-        try {
-          await youtube.thumbnails.set({
-            videoId,
-            media: {
-              body: fs.createReadStream(thumbPath),
-            },
-          });
-          console.log(`Custom thumbnail set for ${videoId}`);
-        } catch (thumbErr) {
-          console.warn('Could not set custom thumbnail (channel may need phone verification on YouTube):', thumbErr);
-        }
+    let thumbnailStatus = thumbPath ? 'applied' : 'not_requested';
+    if (thumbPath) {
+      try {
+        await youtube.thumbnails.set({ videoId, media: {
+          mimeType: /\.png$/i.test(thumbPath) ? 'image/png' : 'image/jpeg',
+          body: fs.createReadStream(thumbPath),
+        } });
+      } catch (error: any) {
+        thumbnailStatus = 'failed';
+        console.warn('YouTube rejected the custom thumbnail:', error?.response?.status ?? error?.code);
       }
     }
 
-    upload.complete!({ ...uploadResult, topicHistorySaved });
-    res.json({ ...uploadResult, topicHistorySaved });
+    const result = { ...uploadResult, topicHistorySaved, thumbnailStatus };
+    upload.complete!(result);
+    res.json(result);
   } catch (err: any) {
     try { upload?.fail?.(err); } catch (storageError) { console.error('Upload journal could not be updated:', storageError); }
     console.error('YouTube upload failed:', err);

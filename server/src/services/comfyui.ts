@@ -1,3 +1,5 @@
+import { detectChannelProfileKey } from '@tubeflow/editing-contracts';
+import { getAccount } from './accounts.js';
 import fs from 'fs';
 import { safeSegment } from './paths.js';
 import path from 'path';
@@ -160,7 +162,7 @@ export async function listAvailableModels(): Promise<string[]> {
 
 
 export interface ResolvedChannelLora {
-  channelKey: 'ancient_dharma' | 'against_the_odds' | 'talvora';
+  channelKey: 'ancient_dharma' | 'against_the_odds' | 'talvora' | 'rule_zero' | 'blender_3d';
   channelLabel: string;
   loraTitle: string;
   loraFileName: string;
@@ -178,6 +180,10 @@ const SERVER_CHANNEL_LORAS: Record<
     fallbackFile: string;
   }
 > = {
+  rule_zero: {channelKey:'rule_zero', channelLabel:'Rule Zero', loraTitle:'Grounded 2D fiction', preferredFile:'', fallbackFile:'',
+    strengthModel:0, strengthClip:0, triggerToken:'', styleDna:'Grounded 2D animated fiction. Maintain the silhouette, clothes and physical rules established in this episode.'},
+  blender_3d: {channelKey:'blender_3d', channelLabel:'Curious Cutaways', loraTitle:'Mechanical cutaways', preferredFile:'blender_3d_cross_section_xl.safetensors', fallbackFile:'blender_3d_cutaway_xl.safetensors',
+    strengthModel:0.8, strengthClip:0.8, triggerToken:'blender_3d_cross_section', styleDna:'Mechanically coherent three-dimensional cutaway of the specific device, clean geometry and legible movement.'},
   ancient_dharma: {
     channelKey: 'ancient_dharma',
     channelLabel: 'Ancient Dharma',
@@ -222,32 +228,9 @@ export function resolveComfyLorasDir(): string {
 }
 
 export function resolveChannelLoraForAccount(accountId?: string): ResolvedChannelLora {
-  const rawId = (accountId || currentWorkspace().accountId || 'default').toLowerCase();
-  let channelKey: ResolvedChannelLora['channelKey'] = 'ancient_dharma';
-  if (rawId.includes('620a1d5e') || rawId.includes('against_the_odds') || rawId.includes('against the odds')) {
-    channelKey = 'against_the_odds';
-  } else if (rawId.includes('talvora') || rawId.includes('talevora') || rawId.includes('romance')) {
-    channelKey = 'talvora';
-  } else {
-    // Also check accounts.json if a custom account ID was used
-    try {
-      const accPath = path.join(SERVER_ROOT, 'data', 'accounts.json');
-      if (fs.existsSync(accPath)) {
-        const accounts = JSON.parse(fs.readFileSync(accPath, 'utf8'));
-        const matched = Array.isArray(accounts)
-          ? accounts.find((a: any) => String(a?.id || '').toLowerCase() === rawId)
-          : null;
-        if (matched) {
-          const combined = `${matched.name || ''} ${matched.youtubeChannelTitle || ''}`.toLowerCase();
-          if (combined.includes('against the odds')) {
-            channelKey = 'against_the_odds';
-          } else if (combined.includes('talvora') || combined.includes('talevora') || combined.includes('romance')) {
-            channelKey = 'talvora';
-          }
-        }
-      }
-    } catch {}
-  }
+  const id = accountId || currentWorkspace().accountId;
+  const account = getAccount(id);
+  const channelKey = detectChannelProfileKey(account || {id});
 
   const spec = SERVER_CHANNEL_LORAS[channelKey];
   const lorasDir = resolveComfyLorasDir();
@@ -256,10 +239,10 @@ export function resolveChannelLoraForAccount(accountId?: string): ResolvedChanne
 
   let loraFileName = spec.preferredFile;
   let installed = false;
-  if (fs.existsSync(preferredPath)) {
+  if (spec.preferredFile && fs.existsSync(preferredPath)) {
     loraFileName = spec.preferredFile;
     installed = true;
-  } else if (fs.existsSync(fallbackPath)) {
+  } else if (spec.fallbackFile && fs.existsSync(fallbackPath)) {
     loraFileName = spec.fallbackFile;
     installed = true;
   }

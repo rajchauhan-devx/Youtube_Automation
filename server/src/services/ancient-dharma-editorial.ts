@@ -26,9 +26,9 @@ TITLE & PACKAGING ALIGNMENT:
   - Good: 'श्रीकृष्ण का ऑफर कर्ण ने क्यों ठुकराया? | Mahabharat #Shorts'
 
 ${profile === 'shorts'
-    ? `SHORTS RETENTION STRUCTURE (35–50 SECONDS | 95–130 HINDI WORDS MAX):
+    ? `SHORTS RETENTION STRUCTURE (USE THE REQUESTED RUNTIME):
 - 0–3s (Hook): Open immediately with high conflict, a moral contradiction, or a sharp curiosity question. Never start with slow chronological backstory or greetings.
-- 3–42s (Body): Fast narrative progression with a visual change every 2–3.5 seconds. Start Scene 1 with a specific visual hook matching the active template's own media tag (<image_prompt1> or <video_prompt1>).
+- Body: Stage a visible decision, discovery or consequence. Let a spoken thought continue over a picture cut. Start Scene 1 with a specific visual hook matching the active template's own media tag (<image_prompt1> or <video_prompt1>).
 - Last 2s (Ending): End abruptly on a punchy moral twist or 1-line debate question.
 - HARD BAN ON GENERIC OUTROS: Strictly NEVER add generic 8–10s 'वीडियो को लाइक करें, कमेंट करें और चैनल को सब्सक्राइब करें' outros on Shorts. End sharply on the payoff or question to trigger re-loops.`
     : `LONG VIDEOS RETENTION STRUCTURE (3–10 MINUTES):

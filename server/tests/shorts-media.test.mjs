@@ -16,6 +16,9 @@ const { SHORTS_MEDIA_TEMPLATE, LEGACY_SHORTS_MEDIA_TEMPLATE } = await import('..
 const { assembleNarration } = await import('../dist/services/long-narration.js');
 const { workspacesRouter } = await import('../dist/routes/workspaces.js');
 const { accountsRouter } = await import('../dist/routes/accounts.js');
+const { createAccount } = await import('../dist/services/accounts.js');
+const { RAMAYANA_NISHANI_ID } = await import('../dist/services/ramayana-nishani.js');
+const { retentionEditing } = await import('../dist/services/retention.js');
 const app = express(); app.use(express.json());
 app.use('/api/accounts/:accountId/profiles/:profile', workspacesRouter);
 app.use('/api/accounts', accountsRouter);
@@ -34,12 +37,14 @@ ff(['-f', 'lavfi', '-i', 'color=c=red:s=90x160', '-frames:v', '1', image]);
 ff(['-f', 'lavfi', '-i', 'testsrc2=s=90x160:r=30', '-t', '3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', video]);
 const originalFetch = globalThis.fetch;
 let modelRequests = 0;
+let modelImage = image;
+let modelWorkflow;
 globalThis.fetch = async (url, options) => {
   if (!String(url).startsWith(process.env.COMFYUI_BASE_URL)) return originalFetch(url, options);
   if (String(url).endsWith('/system_stats')) return Response.json({});
-  if (String(url).endsWith('/prompt')) { modelRequests++; return Response.json({ prompt_id: 'fixture' }); }
+  if (String(url).endsWith('/prompt')) { modelRequests++; modelWorkflow = JSON.parse(options.body); return Response.json({ prompt_id: 'fixture' }); }
   if (String(url).includes('/history/')) return Response.json({ fixture: { outputs: { '9': { images: [{ filename: 'test.png', type: 'output' }] } } } });
-  if (String(url).includes('/view?')) return new Response(fs.readFileSync(image));
+  if (String(url).includes('/view?')) return new Response(fs.readFileSync(modelImage));
   throw new Error(`Unexpected model request: ${url}`);
 };
 const json = (route, body, method = 'POST') => originalFetch(host + prefix + route, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -272,6 +277,44 @@ test('Shorts scene types, imports, image generation, speech timing and portrait 
     const edited = { ...plan, scenes: plan.scenes.map(s => ({ ...s, narration: `${s.narration} Updated.` })) };
     const saved = await json('/scripts/episode', { scenePlan: edited, narration: edited.scenes.map(s => s.narration).join('\n\n'), aiResponse: serializeShortsPackage(edited) }, 'PUT');
     assert.equal(saved.status, 200); assert.deepEqual(read().scenePlan, edited); assert.deepEqual(read().generatedAudio, []);
+
+    const account = createAccount('Ancient Dharma');
+    const seriesScope = { accountId: account.id, profile: 'shorts' };
+    const seriesPrefix = `/api/accounts/${account.id}/profiles/shorts`;
+    const seriesList = () => originalFetch(host + seriesPrefix + '/scripts').then(response => response.json());
+    const [preset] = await seriesList();
+    assert.equal(preset.id, RAMAYANA_NISHANI_ID);
+    assert.equal(preset.autoPilotSettings.captions, 'plain');
+    assert.equal((await seriesList()).length, 1);
+    assert.ok(!(await (await originalFetch(host + seriesPrefix.replace('/shorts', '/mixed') + '/scripts')).json()).some(s => s.id === RAMAYANA_NISHANI_ID));
+    const pairedPlan = { ...plan, scenes: [plan.scenes[0], { ...plan.scenes[0], id: 'scene_002', imagePrompt: 'Blue sky portrait still' }] };
+    const sceneDirections = pairedPlan.scenes.map(scene => ({ sceneId: scene.id, motion: 'push-in', transition: 'dissolve' }));
+    const series = { ...preset, scenePlan: pairedPlan, retentionPlan: { openingTarget: 'first-ten-seconds' }, retentionEdit: { sceneDirections } };
+    ws.workspaceContext.run(seriesScope, () => store.add('scripts', series));
+    assert.deepEqual(retentionEditing(series).overrides.scene_001, { motion: 'hold', transition: 'cut' });
+    assert.deepEqual(retentionEditing(series).overrides.scene_002, { motion: 'hold', transition: 'cut' });
+    const plate = path.join(directory, 'plate.png');
+    ff(['-f', 'lavfi', '-i', 'color=c=red:s=400x400', '-vf', 'drawbox=x=200:y=0:w=200:h=400:c=blue:t=fill', '-frames:v', '1', plate]);
+    modelImage = plate;
+    const callsBeforePair = modelRequests;
+    const pairResponse = await originalFetch(host + seriesPrefix + '/generate/image', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scriptId: preset.id, index: 0, prompt: pairedPlan.scenes[0].imagePrompt, provider: 'local' }),
+    });
+    const pair = await pairResponse.json();
+    assert.equal(pairResponse.status, 200, JSON.stringify(pair));
+    assert.equal(modelRequests, callsBeforePair + 1, 'one image generation makes both shots');
+    assert.match(JSON.stringify(modelWorkflow), /LEFT PANEL: Red sky portrait still/);
+    assert.match(JSON.stringify(modelWorkflow), /RIGHT PANEL: Blue sky portrait still/);
+    assert.equal(pair.generatedImages.length, 2);
+    assert.deepEqual(pair.generatedImages.map(frame => frame.prompt), pairedPlan.scenes.map(scene => scene.imagePrompt));
+    assert.ok(pair.generatedImages.every(frame => frame.url.startsWith(seriesPrefix)));
+    const assets = ws.workspaceContext.run(seriesScope, () => store.getById('scripts', preset.id).generatedImages);
+    for (let i = 0; i < assets.length; i++) {
+      const file = ws.workspaceContext.run(seriesScope, () => path.join(ws.generatedDir(), preset.id, path.basename(assets[i].url)));
+      const [red, , blue] = execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-vf', 'scale=1:1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1']);
+      assert.ok(i === 0 ? red > blue : blue > red, 'each saved portrait uses its own image half');
+    }
   } finally {
     await browser?.close(); globalThis.fetch = originalFetch;
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve));

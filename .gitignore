@@ -37,7 +37,13 @@ server/data/music/
 server/data/sfx/
 __pycache__/
 *.partial.mp4
-/artifacts/
+/artifacts/*
+!/artifacts/short-runs/
+/artifacts/short-runs/*
+!/artifacts/short-runs/briefs/
+/artifacts/short-runs/briefs/*
+!/artifacts/short-runs/briefs/nakula-choice.json
+!/artifacts/short-runs/briefs/ring-recognition.json
 # Render outputs and proof videos
 FINAL_PROOF_TEST_VIDEO.mp4
 tmp/
@@ -45,7 +51,6 @@ server/data/.render-jobs/
 
 *.bak
 *.bak-*
-/artifacts/
 
 server/data/accounts/
 server/data/accounts.json

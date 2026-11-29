@@ -1,3 +1,4 @@
+import { narratorVoices, narratorTake, narratorKey } from './narrator-providers.js';
 import { getGoogleTtsVoices, googleTtsStatus, synthesizeGoogleTts, previewGoogleTts } from './google-tts.js';
 import fs from 'fs';
 import { writeNarrationMetadata } from './editing/media.js';
@@ -20,19 +21,19 @@ import { generatedDir, mediaUrl, currentWorkspace } from './workspace.js';
 const OMNIVOICE_START_CMD = (process.env.TTS_START_CMD || process.env.OMNIVOICE_START_CMD || 'python -m omnivoice_server --port 8880');
 
 // Cloud speech is the default; the legacy local engine remains opt-in.
-export type TtsProvider = 'google' | 'edge' | 'openrouter' | 'omni' | 'flow';
+export type TtsProvider = 'google' | 'edge' | 'openrouter' | 'omni' | 'flow' | 'sarvam' | 'elevenlabs';
 const configuredProvider = (process.env.TTS_PROVIDER || 'google').toLowerCase();
-export const TTS_PROVIDER: TtsProvider = ['google', 'edge', 'openrouter', 'omni', 'flow'].includes(configuredProvider) ? configuredProvider as TtsProvider : 'google';
+export const TTS_PROVIDER: TtsProvider = ['google', 'edge', 'openrouter', 'omni', 'flow', 'sarvam', 'elevenlabs'].includes(configuredProvider) ? configuredProvider as TtsProvider : 'google';
 export const TTS_PROVIDER_NAME = ttsProviderName(TTS_PROVIDER);
 export const TTS_PROVIDER_KIND = TTS_PROVIDER === 'omni' ? 'local' : TTS_PROVIDER === 'flow' ? 'native' : 'cloud';
 
 export function resolveTtsProvider(value?: string): TtsProvider {
   const provider = !value || value === 'default' ? TTS_PROVIDER : value;
-  if (!['google', 'edge', 'openrouter', 'omni', 'flow'].includes(provider)) throw new TtsError('VALIDATION', 'Choose a supported voice engine.');
+  if (!['google', 'edge', 'openrouter', 'omni', 'flow', 'sarvam', 'elevenlabs'].includes(provider)) throw new TtsError('VALIDATION', 'Choose a supported voice engine.');
   return provider as TtsProvider;
 }
 export function ttsProviderName(provider: TtsProvider) {
-  return { google: 'Google Chirp 3 HD', edge: 'Edge Neural TTS', openrouter: 'OpenRouter TTS', omni: 'OmniVoice', flow: 'Google Flow (Native Video Dialogue & Lip-Sync)' }[provider];
+  return { sarvam: 'Sarvam Bulbul', elevenlabs: 'ElevenLabs Multilingual', google: 'Google Chirp 3 HD', edge: 'Edge Neural TTS', openrouter: 'OpenRouter TTS', omni: 'OmniVoice', flow: 'Google Flow (Native Video Dialogue & Lip-Sync)' }[provider];
 }
 
 
@@ -71,6 +72,7 @@ export async function getVoices(language?: string, selectedProvider?: string): P
       },
     ];
   }
+  if (provider === 'sarvam' || provider === 'elevenlabs') return narratorVoices(provider,lang);
   if (provider === 'google') return getGoogleTtsVoices(lang);
 
 
@@ -181,6 +183,7 @@ export async function generateTTS(params: {
   pitch?: string;
   volume?: string;
   speed?: number;
+  masterAfterAssembly?: boolean;
   conversational?: boolean;
   speaker?: string;
 }): Promise<{ filename: string; publicUrl: string; elapsedMs: number; narrationText: string; provider: TtsProvider; turns?: DialogueTurn[] }> {
@@ -194,8 +197,8 @@ export async function generateTTS(params: {
   // STRICT SEPARATION: Only activate multi-voice engine when conversational tags are present
   // or conversational flag is explicitly enabled. Regular narrator scripts remain untouched!
   const hasDialogue = hasSpeakerDialogueTags(params.text);
-  let isConversational = params.conversational === true || hasDialogue;
-  if (!isConversational && params.scriptId) {
+  let isConversational = params.conversational ?? hasDialogue;
+  if (params.conversational === undefined && !isConversational && params.scriptId) {
     try {
       const scriptDoc = store.getById<any>('scripts', params.scriptId);
       if (scriptDoc?.conversational === true || scriptDoc?.isConversational === true) {
@@ -247,6 +250,10 @@ export async function generateTTS(params: {
       audioBuffer = await synthesizeGoogleTts(params.text, params.voice, params.language, params.speed);
     }
     ext = 'wav';
+  } else if (provider === 'sarvam' || provider === 'elevenlabs') {
+    const take = await narratorTake(provider,stripSpeakerTags(params.text),params.language,params.voice,params.speed);
+    audioBuffer = take.buffer;
+    ext = take.ext;
   } else if (provider === 'openrouter') {
     const result = await generateCloudAudio(params.text, params.voice, { speed: params.speed });
     audioBuffer = result.buffer;
@@ -279,7 +286,7 @@ export async function generateTTS(params: {
     }
   }
 
-  audioBuffer = await cleanVoiceAudioBuffer(audioBuffer, ext === 'mp3' ? 'mp3' : 'wav');
+  if (!params.masterAfterAssembly) audioBuffer = await cleanVoiceAudioBuffer(audioBuffer, ext === 'mp3' ? 'mp3' : 'wav');
 
   const filename = `narration_${params.language}_${Date.now()}.${ext}`;
   const dir = path.join(generatedDir(), params.scriptId);
@@ -318,34 +325,11 @@ export async function previewTTS(params: {
   const matched = allVoices.find((v) => v.id === params.voice) || allVoices[0];
   const sampleText = params.text?.trim() || matched?.sampleText || (params.language === 'hi' ? 'नमस्ते! यह मेरी आवाज़ का नमूना है।' : 'Hello! This is a sample of my voice.');
 
-  if (provider === 'flow') {
-    try {
-      const downloads = path.join(__dirname, '..', '..', 'data', 'flow', 'downloads');
-      if (fs.existsSync(downloads)) {
-        const files = fs.readdirSync(downloads).filter(f => f.endsWith('.mp4'));
-        if (files.length > 0) {
-          const sampleVideo = path.join(downloads, files[0]);
-          const sampleWav = path.join(downloads, 'preview_sample.wav');
-          await runMedia('ffmpeg', ['-v', 'error', '-y', '-i', sampleVideo, '-t', '3.5', '-vn', '-ac', '1', '-ar', '48000', '-c:a', 'pcm_s16le', sampleWav]);
-          if (fs.existsSync(sampleWav)) {
-            const buf = fs.readFileSync(sampleWav);
-            fs.rmSync(sampleWav, { force: true });
-            return { buffer: buf, contentType: 'audio/wav' };
-          }
-        }
-      }
-    } catch {}
-    return {
-      buffer: await previewEdgeTts(sampleText, 'hi-IN-MadhurNeural', {
-        rate: params.rate,
-        pitch: params.pitch,
-        volume: params.volume,
-        language: params.language,
-      }),
-      contentType: 'audio/mpeg',
-    };
+  if (provider === 'flow') throw new TtsError('VALIDATION','Preview the generated scene clip to hear its native performance.');
+  if (provider === 'sarvam' || provider === 'elevenlabs') {
+    const take = await narratorTake(provider,sampleText,params.language,params.voice,params.speed);
+    return {buffer:take.buffer,contentType:take.ext === 'wav' ? 'audio/wav' : 'audio/mpeg'};
   }
-
   if (provider === 'google') return { buffer: await previewGoogleTts(sampleText, params.voice, params.language, params.speed), contentType: 'audio/wav' };
   if (provider === 'openrouter') {
     return {
@@ -383,6 +367,10 @@ export interface TtsProviderStatus {
 export async function getTtsProviderStatus(selectedProvider?: string): Promise<TtsProviderStatus> {
   const provider = resolveTtsProvider(selectedProvider);
   const providerName = ttsProviderName(provider);
+  if (provider === 'sarvam' || provider === 'elevenlabs') {
+    const configured = Boolean(narratorKey(provider));
+    return {online:configured,ready:configured,state:configured ? 'ready' : 'offline',provider:providerName,providerKind:'cloud',message:configured?'Credentials configured':'API key required'};
+  }
   if (provider === 'flow') {
     return { online: true, ready: true, state: 'ready', provider: providerName, providerKind: 'native', model: 'Google Veo 3.1 Lip-Synchronized Dialogue', message: 'Google Flow native video audio active' };
   }
@@ -425,6 +413,10 @@ export async function checkOmniVoiceStatus(selectedProvider?: string): Promise<b
 export async function startOmniVoice(selectedProvider?: string): Promise<{ success: boolean; ready?: boolean; state?: string; message: string }> {
   const provider = resolveTtsProvider(selectedProvider);
   const providerName = ttsProviderName(provider);
+  if (provider === 'sarvam' || provider === 'elevenlabs') {
+    const status = await getTtsProviderStatus(provider);
+    return {success:status.ready,ready:status.ready,state:status.state,message:status.message || providerName};
+  }
   if (provider === 'flow') {
     return { success: true, ready: true, state: 'ready', message: 'Google Flow native video audio engine is ready.' };
   }

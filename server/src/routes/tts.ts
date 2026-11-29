@@ -1,3 +1,4 @@
+import { narratorKey } from '../services/narrator-providers.js';
 import { isGoogleTtsConfigured } from '../services/google-tts.js';
 import { Router } from 'express';
 import { presenterGuard } from '../services/presenter-guard.js';
@@ -34,8 +35,8 @@ ttsRouter.use((req, res, next) => {
 });
 ttsRouter.get('/providers', (_req, res) => res.json({
   defaultProvider: TTS_PROVIDER,
-  providers: ['google', 'edge', 'openrouter', 'omni', 'flow'].map(id => ({ id, name: ttsProviderName(resolveTtsProvider(id)),
-    configured: id === 'google' ? isGoogleTtsConfigured() : id === 'flow' ? true : id !== 'openrouter' || Boolean(process.env.OPENROUTER_API_KEY?.trim()),
+  providers: ['google', 'edge', 'openrouter', 'omni', 'flow', 'sarvam', 'elevenlabs'].map(id => ({ id, name: ttsProviderName(resolveTtsProvider(id)),
+    configured: id === 'sarvam' || id === 'elevenlabs' ? Boolean(narratorKey(id)) : id === 'google' ? isGoogleTtsConfigured() : id === 'flow' ? true : id !== 'openrouter' || Boolean(process.env.OPENROUTER_API_KEY?.trim()),
     kind: id === 'omni' ? 'local' : id === 'flow' ? 'native' : 'cloud',
   })),
 }));

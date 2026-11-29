@@ -29,6 +29,7 @@ for (const operation of ['plan', 'edit', 'review'] as const) {
         const topic = typeof req.body?.topic === 'string' ? req.body.topic.trim() : '';
         if (!topic || topic.length > 300) { res.status(400).json({ error: 'Select a topic before planning hooks' }); return; }
         const plan = await createRetentionPlan({
+          scriptId: script.id,
           topic,
           template,
           instructions: typeof req.body?.instructions === 'string' ? req.body.instructions : '',
@@ -55,7 +56,7 @@ for (const operation of ['plan', 'edit', 'review'] as const) {
           model,
           apiKey,
           signal: controller.signal,
-          duration: script.duration || 600,
+          duration: script.retentionPlan.targetDuration || script.duration || 600,
           storyMap: script.vettedTopic?.storyMap || script.retentionPlan?.storyMap,
         });
         patch = { retentionEdit: edit };

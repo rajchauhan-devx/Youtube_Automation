@@ -148,73 +148,77 @@ placement: bottom
 
   store.add('scripts', scriptRecord);
 
-  console.log('Running Visual Reviewer on script with intentional layout & safe-zone violations...');
-  const { script, graphics, report } = await reviewAndFixMotionGraphics({
-    scriptId,
-    aspectRatio: '9:16',
-    channelProfile: 'against_the_odds',
-  });
+  try {
+    console.log('Running Visual Reviewer on script with intentional layout & safe-zone violations...');
+    const { script, graphics, report } = await reviewAndFixMotionGraphics({
+      scriptId,
+      aspectRatio: '9:16',
+      channelProfile: 'against_the_odds',
+    });
 
-  console.log(`\n✓ Reviewer Verdict: ${report.verdict}`);
-  console.log(`✓ Safe Zone Compliance: ${report.safeZoneCompliance}%`);
-  console.log(`✓ Total Graphics Audited: ${report.totalAudited}`);
-  console.log(`✓ Total Issues Auto-Fixed: ${report.totalFixed}`);
-  console.log(`✓ Summary: "${report.summary}"\n`);
+    console.log(`\n✓ Reviewer Verdict: ${report.verdict}`);
+    console.log(`✓ Safe Zone Compliance: ${report.safeZoneCompliance}%`);
+    console.log(`✓ Total Graphics Audited: ${report.totalAudited}`);
+    console.log(`✓ Total Issues Auto-Fixed: ${report.totalFixed}`);
+    console.log(`✓ Summary: "${report.summary}"\n`);
 
-  // Assertions:
-  // 1. Must report that fixes were applied
-  assert.equal(report.verdict, 'AUTO_FIXED_ALL_ISSUES');
-  assert(report.totalFixed > 0, 'Reviewer must auto-fix detected issues');
-  assert.equal(report.safeZoneCompliance, 100, 'Compliance must be 100% after auto-fixes');
+    // Assertions:
+    // 1. Must report that fixes were applied
+    assert.equal(report.verdict, 'AUTO_FIXED_ALL_ISSUES');
+    assert(report.totalFixed > 0, 'Reviewer must auto-fix detected issues');
+    assert.equal(report.safeZoneCompliance, 100, 'Compliance must be 100% after auto-fixes');
 
-  // 2. Check Scene 0 (was placed at bottom in subtitle band):
-  const item0 = report.items[0];
-  console.log(`Scene 0 Audit: originalPlacement="${item0.originalPlacement}", correctedPlacement="${item0.correctedPlacement}"`);
-  assert(item0.issues.some(i => i.type === 'subtitle_collision'), 'Must detect subtitle collision on bottom placement');
-  assert(item0.correctedPlacement === 'top-right' || item0.correctedPlacement === 'top', 'Must relocate bottom placement out of subtitle safe zone');
+    // 2. Check Scene 0 (was placed at bottom in subtitle band):
+    const item0 = report.items[0];
+    console.log(`Scene 0 Audit: originalPlacement="${item0.originalPlacement}", correctedPlacement="${item0.correctedPlacement}"`);
+    assert(item0.issues.some(i => i.type === 'subtitle_collision'), 'Must detect subtitle collision on bottom placement');
+    assert(item0.correctedPlacement === 'top-right' || item0.correctedPlacement === 'top', 'Must relocate bottom placement out of subtitle safe zone');
 
-  // 3. Check Scene 1 (was center over close-up hero portrait face):
-  const item1 = report.items[1];
-  console.log(`Scene 1 Audit: originalPlacement="${item1.originalPlacement}", correctedPlacement="${item1.correctedPlacement}"`);
-  assert(item1.issues.some(i => i.type === 'subject_occlusion'), 'Must detect subject occlusion over hero face');
-  assert(item1.correctedPlacement === 'top-right', 'Must relocate center placement to top-right to frame hero face');
+    // 3. Check Scene 1 (was center over close-up hero portrait face):
+    const item1 = report.items[1];
+    console.log(`Scene 1 Audit: originalPlacement="${item1.originalPlacement}", correctedPlacement="${item1.correctedPlacement}"`);
+    assert(item1.issues.some(i => i.type === 'subject_occlusion'), 'Must detect subject occlusion over hero face');
+    assert(item1.correctedPlacement === 'top-right', 'Must relocate center placement to top-right to frame hero face');
 
-  // 4. Check Scene 2 (was placed at right colliding with YouTube action buttons):
-  const item2 = report.items[2];
-  console.log(`Scene 2 Audit: originalPlacement="${item2.originalPlacement}", correctedPlacement="${item2.correctedPlacement}"`);
-  assert(item2.issues.some(i => i.type === 'clipping_edge'), 'Must detect right edge UI collision');
-  assert(item2.correctedPlacement === 'top', 'Must relocate right placement away from action buttons');
+    // 4. Check Scene 2 (was placed at right colliding with YouTube action buttons):
+    const item2 = report.items[2];
+    console.log(`Scene 2 Audit: originalPlacement="${item2.originalPlacement}", correctedPlacement="${item2.correctedPlacement}"`);
+    assert(item2.issues.some(i => i.type === 'clipping_edge'), 'Must detect right edge UI collision');
+    assert(item2.correctedPlacement === 'top', 'Must relocate right placement away from action buttons');
 
-  // 5. Check Scene 3 (was bottom):
-  const item3 = report.items[3];
-  console.log(`Scene 3 Audit: originalPlacement="${item3.originalPlacement}", correctedPlacement="${item3.correctedPlacement}"`);
-  assert(item3.issues.some(i => i.type === 'subtitle_collision'), 'Must detect subtitle collision on bottom placement');
-  assert(item3.correctedPlacement === 'top-right', 'Must relocate bottom seal to top-right');
+    // 5. Check Scene 3 (was bottom):
+    const item3 = report.items[3];
+    console.log(`Scene 3 Audit: originalPlacement="${item3.originalPlacement}", correctedPlacement="${item3.correctedPlacement}"`);
+    assert(item3.issues.some(i => i.type === 'subtitle_collision'), 'Must detect subtitle collision on bottom placement');
+    assert(item3.correctedPlacement === 'top-right', 'Must relocate bottom seal to top-right');
 
-  // 6. Verify that graphics in script have been compiled with corrected placement
-  for (const g of graphics) {
-    const pos = g.placement?.position;
-    assert(pos !== 'bottom', `Graphic in scene ${g.sceneIndex} must not be at bottom`);
-    assert(pos !== 'right', `Graphic in scene ${g.sceneIndex} must not be at right edge`);
-    console.log(`  -> Graphic Scene ${g.sceneIndex}: placement="${pos}", scale=${g.render?.css?.includes('scale(') ? 'yes' : 'standard'}`);
+    // 6. Verify that graphics in script have been compiled with corrected placement
+    for (const g of graphics) {
+      const pos = g.placement?.position;
+      assert(pos !== 'bottom', `Graphic in scene ${g.sceneIndex} must not be at bottom`);
+      assert(pos !== 'right', `Graphic in scene ${g.sceneIndex} must not be at right edge`);
+      console.log(`  -> Graphic Scene ${g.sceneIndex}: placement="${pos}", scale=${g.render?.css?.includes('scale(') ? 'yes' : 'standard'}`);
+    }
+
+    // 7. Verify script.aiResponse has updated <overlay[N]> tags
+    assert(!script.aiResponse.includes('placement: bottom'), 'aiResponse must not contain placement: bottom');
+    console.log('\n✓ Verified script.aiResponse <overlay> tags updated with safe placements!');
+
+    // 8. Test end-to-end integration: runMotionGraphicsDirector should also automatically execute the reviewer!
+    console.log('\nTesting End-to-End: Director automatically executing Visual Reviewer...');
+    const directorResult = await runMotionGraphicsDirector({
+      scriptId,
+      channelName: 'Against the Odds',
+      channelProfile: 'against_the_odds',
+    });
+
+    assert(directorResult.graphics.length > 0, 'Director must compile graphics');
+    assert(directorResult.script.motionReviewerReport, 'Director result must include motionReviewerReport');
+    assert.equal(directorResult.script.motionReviewerReport.safeZoneCompliance, 100);
+    console.log('✓ End-to-End Director + Reviewer pass PASSED with 100% safe zone compliance!');
+  } finally {
+    store.remove('scripts', scriptId);
   }
-
-  // 7. Verify script.aiResponse has updated <overlay[N]> tags
-  assert(!script.aiResponse.includes('placement: bottom'), 'aiResponse must not contain placement: bottom');
-  console.log('\n✓ Verified script.aiResponse <overlay> tags updated with safe placements!');
-
-  // 8. Test end-to-end integration: runMotionGraphicsDirector should also automatically execute the reviewer!
-  console.log('\nTesting End-to-End: Director automatically executing Visual Reviewer...');
-  const directorResult = await runMotionGraphicsDirector({
-    scriptId,
-    channelName: 'Against the Odds',
-    channelProfile: 'against_the_odds',
-  });
-
-  assert(directorResult.graphics.length > 0, 'Director must compile graphics');
-  assert(directorResult.script.motionReviewerReport, 'Director result must include motionReviewerReport');
-  assert.equal(directorResult.script.motionReviewerReport.safeZoneCompliance, 100);
-  console.log('✓ End-to-End Director + Reviewer pass PASSED with 100% safe zone compliance!');
 }
 
 testReviewerAutoFixes()

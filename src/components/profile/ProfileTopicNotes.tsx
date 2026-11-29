@@ -1,13 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, ExternalLink, RefreshCw } from 'lucide-react';
 import { useWorkspaceApi } from '../../services/workspaceApi';
-import type { ProductionMemory, RetentionPerformance } from '../../../server/src/services/retention-types';
+import type { TopicEntry } from '../../../server/src/services/topic-notes';
 
 interface ProfileNotes {
   name: string;
   guidance: string;
-  topics: { topic: string; videoId: string; videoUrl: string; uploadedAt: string; production?: ProductionMemory; performance?: RetentionPerformance }[];
+  topics: TopicEntry[];
 }
+
+const visibilityLabel = {
+  public: 'Public on YouTube',
+  scheduled: 'Scheduled on YouTube',
+  private: 'Private on YouTube',
+  unlisted: 'Unlisted on YouTube',
+  unavailable: 'Video unavailable in the connected YouTube account',
+};
 
 export function ProfileTopicNotes() {
   const { fetch } = useWorkspaceApi();
@@ -63,8 +71,10 @@ export function ProfileTopicNotes() {
           <div className="flex items-start justify-between gap-3"><span className="min-w-0 break-words text-gray-200">{entry.topic}</span>
           <a href={`https://youtu.be/${encodeURIComponent(entry.videoId)}`} target="_blank" rel="noreferrer" className="flex shrink-0 items-center gap-1 text-accent"><ExternalLink size={12} />YouTube</a></div>
           {entry.production && <p className="mt-2 leading-relaxed text-muted">Opening: {entry.production.hook}</p>}
-          {entry.performance && <div className="mt-2 space-y-2 text-muted">
+          {entry.youtubeAvailability && <p className="mt-2 text-muted">{visibilityLabel[entry.youtubeAvailability.status]}</p>}
+          {entry.performance && (!entry.youtubeAvailability || entry.youtubeAvailability.status === 'public') && <div className="mt-2 space-y-2 text-muted">
             <p>{entry.performance.views.toLocaleString()} views · {entry.performance.averageViewDuration.toFixed(1)}s average watched · {entry.performance.averageViewPercentage.toFixed(1)}% average viewed</p>
+            {entry.performance.engagedViews && entry.performance.shares !== undefined ? <p>{(1000 * entry.performance.shares / entry.performance.engagedViews).toFixed(1)} shares per 1,000 engaged views</p> : null}
             {entry.performance.status === 'insufficient_data' && <p>Limited audience data — excluded from AI performance comparisons until there are at least 100 views and a retention curve.</p>}
             {entry.performance.curve.length > 1 && <svg viewBox="0 0 280 70" role="img" aria-label={`Audience retention for ${entry.topic}`} className="h-20 w-full max-w-sm rounded bg-bg/60">
               <polyline fill="none" stroke="currentColor" strokeWidth="2" className="text-accent" points={entry.performance.curve.map(point => `${5 + point.elapsed * 270},${65 - point.watchRatio / Math.max(1, ...entry.performance!.curve.map(item => item.watchRatio)) * 60}`).join(' ')} />

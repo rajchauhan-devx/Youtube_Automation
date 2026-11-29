@@ -26,6 +26,7 @@ export function getGeminiApiKey(requestKey?: string): string {
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant' | 'model';
   content: string;
+  inlineData?: { mimeType: string; data: string };
 }
 
 export interface ChatRequest {
@@ -74,7 +75,7 @@ export function formatGeminiModel(modelName?: string): string {
 
 function buildGeminiPayload(req: ChatRequest) {
   let systemInstruction: string | undefined = undefined;
-  const contents: { role: 'user' | 'model'; parts: { text: string }[] }[] = [];
+  const contents: { role: 'user' | 'model'; parts: ({ text: string } | { inlineData: NonNullable<ChatMessage['inlineData']> })[] }[] = [];
 
   for (const msg of req.messages) {
     if (msg.role === 'system') {
@@ -83,7 +84,7 @@ function buildGeminiPayload(req: ChatRequest) {
       const role = msg.role === 'assistant' || msg.role === 'model' ? 'model' : 'user';
       contents.push({
         role,
-        parts: [{ text: msg.content }],
+        parts: [{ text: msg.content }, ...(msg.inlineData ? [{ inlineData: msg.inlineData }] : [])],
       });
     }
   }
