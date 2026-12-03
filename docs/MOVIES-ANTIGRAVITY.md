@@ -1,6 +1,6 @@
 # Direct a movie in Antigravity
 
-Open **Movies** in the app under the requested channel. The tab contains the production checklist and controls for development, Flow Video, Flow Music, and the timeline. Use the selected Antigravity model to direct the movie and inspect the actual media. Use the app to run approved production, save progress, and export.
+Open **Movies** in the app under the requested channel. The tab contains the production checklist and controls for development, Video Takes, Flow Music, and the timeline. Select Google Flow or Google Vids for each shot. Use the selected Antigravity model to direct the movie and inspect the actual media. Use the app to run approved production, save progress, and export.
 
 ## Develop
 
@@ -8,7 +8,7 @@ Discuss the topic, story ending, screenplay, cast, exact dialogue, locations, vi
 
 ## Produce
 
-Save and start the plan. Pick a representative scene and use its pilot flag for the first Flow jobs. Render and inspect the assembled scene before approving it. For later scenes continue with the same cast and reference direction. Inspect each clip for relevant visual and audio defects. Check exact dialogue, pronunciation, apparent voice identity, lip movement, look direction, costumes, entrances and reactions. Generate a targeted retake only when the filmed result materially fails. Keep successful takes. For slow motion use a silent shot or a visual beat after the spoken line. The timeline can trim and retime clips.
+Save and start the plan. Pick a representative scene and use its pilot flag for the first video jobs. Render and inspect the assembled scene before approving it. For later scenes continue with the same cast and reference direction. Inspect each clip for relevant visual and audio defects. Check exact dialogue, pronunciation, apparent voice identity, lip movement, look direction, costumes, entrances and reactions. Generate a targeted retake only when the filmed result materially fails. Keep successful takes. For slow motion use a silent shot or a visual beat after the spoken line. The timeline can trim and retime clips.
 
 Generate the main theme and any scene cues in Flow Music. Audition the actual takes. Reject soundtrack fallbacks when the project calls for Google Flow Music. Set each cue's entry time and length relative to the movie, balance gain, and review the score against the actors' voices. Render and approve each scene preview before the full export. Watch and listen to the final MP4 from start to finish, save review notes, and deliver the local video. Publishing requires a separate request.
 
@@ -30,8 +30,8 @@ Actions:
 
 - `start` approves the saved plan after the user's go-ahead.
 - `board` generates the image reference for shot ID `item`.
-- `video` submits the shot `item` to Flow. Set `pilot: true` only for the representative scene. For a repair, give a concrete correction in `note`.
-- `take` saves the completed Flow job ID `take` as the selected shot `item` with review evidence in `note`.
+- `video` submits the shot `item` to its selected video generator. Set `pilot: true` only for the representative scene. For a repair, give a concrete correction in `note`.
+- `take` saves the completed video job ID `take` as the selected shot `item` with review evidence in `note`.
 - `music` generates instrumental cue `item`. `cue` approves a completed music job ID `take` after audition, with evidence in `note`.
 - `reuse-cue` uses the already approved cue ID `take` for a new placement `item`. Record why it fits in `note`.
 - `scene-cut` renders the selected scene ID `item`. `preview` records approval of the representative scene in `note`. `scene-review` records approval of another rendered scene.

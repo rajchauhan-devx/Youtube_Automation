@@ -8,6 +8,8 @@ import { GenerationDisclosure } from './GenerationDisclosure';
 import { CloudflareImagePanel, type ImageProviderMode } from './CloudflareImagePanel';
 import type { FlowCreditsState } from '../../../server/src/services/flow/credits';
 import type { FlowVideoProvider } from '../../../server/src/services/flow/jobs';
+import { AutoPilotSettingsSchema, defaultAutoPilotSettings, type AutoPilotSettings } from '../../../server/src/services/autopilot-settings';
+import { videoProviderLabels, videoProviders } from '../../../server/src/services/video-providers';
 
 interface FlowJobState {
   id: string;
@@ -420,11 +422,21 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
   const [autoStyleDna, setAutoStyleDna] = useState(true);
   const [showAccountModal, setShowAccountModal] = useState(false);
   const [flowCredits, setFlowCredits] = useState<FlowCreditsState | null>(null);
-  const [flowResolution, setFlowResolution] = useState<'720p' | '1080p'>('720p');
-  const [videoProvider, setVideoProvider] = useState<FlowVideoProvider>('google-flow');
-  const [vidsReference, setVidsReference] = useState(false);
+  const media = script?.autoPilotSettings?.media;
+  const flowResolution = media?.flowResolution ?? '720p';
+  const videoProvider = media?.videoProvider ?? 'google-flow';
+  const vidsReference = media?.vidsUseReference ?? false;
   const isVids = videoProvider === 'google-vids';
   const videoEngine = isVids ? 'Google Vids' : 'Flow';
+
+  async function saveVideoSettings(patch: Partial<AutoPilotSettings['media']>) {
+    if (!script) return;
+    const saved = AutoPilotSettingsSchema.safeParse(script.autoPilotSettings);
+    const settings = saved.success ? saved.data : defaultAutoPilotSettings(script);
+    if (await onUpdate({ autoPilotSettings: { ...settings, media: { ...settings.media, ...patch } } }) === false) {
+      setError('Could not save the video generation settings.');
+    }
+  }
 
   const loadFlowCredits = useCallback(async (refresh = false) => {
     try {
@@ -935,16 +947,15 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
               Generate images / reference frames{missingImages.length ? ` (${missingImages.length})` : ''}
             </button>
           )}
-          {scenes.length > 0 && (
+          {script && (
             <div className="flex items-center rounded-lg border border-purple-500/40 bg-purple-600/25 p-0.5 shadow-sm">
               <select aria-label="Video generator" value={videoProvider} disabled={locked}
-                onChange={event => setVideoProvider(event.target.value === 'google-vids' ? 'google-vids' : 'google-flow')}
+                onChange={event => void saveVideoSettings({ videoProvider: event.target.value as FlowVideoProvider })}
                 className="mx-1 rounded border border-white/15 bg-gray-900 px-2 py-1 text-xs text-white">
-                <option value="google-flow">Google Flow</option>
-                <option value="google-vids">Google Vids</option>
+                {videoProviders.map(provider => <option key={provider} value={provider}>{videoProviderLabels[provider]}</option>)}
               </select>
               <button
-                disabled={Boolean(locked || (!isVids && flowCredits?.status === 'exhausted'))}
+                disabled={Boolean(locked || !scenes.length || (!isVids && flowCredits?.status === 'exhausted'))}
                 onClick={() => {
                   const targets = videoCount > 0
                     ? (missingVideos.length ? missingVideos : videoSceneIndices)
@@ -961,7 +972,7 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
                 <button
                   type="button"
                   disabled={locked}
-                  onClick={() => setFlowResolution('720p')}
+                  onClick={() => void saveVideoSettings({ flowResolution: '720p' })}
                   className={`rounded px-2 py-1 text-[11px] font-medium transition ${flowResolution === '720p' ? 'bg-purple-600 text-white font-bold shadow-sm' : 'text-purple-300 hover:text-white'}`}
                   title="Fast native 720p MP4 download (~50s)"
                 >
@@ -970,7 +981,7 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
                 <button
                   type="button"
                   disabled={locked}
-                  onClick={() => setFlowResolution('1080p')}
+                  onClick={() => void saveVideoSettings({ flowResolution: '1080p' })}
                   className={`rounded px-2 py-1 text-[11px] font-medium transition ${flowResolution === '1080p' ? 'bg-purple-600 text-white font-bold shadow-sm' : 'text-purple-300 hover:text-white'}`}
                   title="Flow AI Upscaled 1080p Full HD (~2 min)"
                 >
@@ -1006,7 +1017,7 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
               {flowCredits?.source === 'flow' ? 'Last synced from Flow' : 'Estimated balance'}: <strong className="text-emerald-400 font-semibold">{flowCredits?.credits == null ? 'Not synced' : `${flowCredits.credits} credits`}</strong> · Costs depend on model and output settings · Quality: <strong className="text-purple-300">{flowResolution === '1080p' ? '1080p Upscaled' : '720p Fast'}</strong>
             </p>}
             {isVids && <label className="mt-1 flex items-center gap-1.5 text-xs text-gray-300">
-              <input type="checkbox" checked={vidsReference} disabled={locked} onChange={event => setVidsReference(event.target.checked)} />
+              <input type="checkbox" checked={vidsReference} disabled={locked} onChange={event => void saveVideoSettings({ vidsUseReference: event.target.checked })} />
               Use scene image as reference
             </label>}
           </div>

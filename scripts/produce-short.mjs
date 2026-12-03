@@ -160,26 +160,31 @@ async function run() {
   }
   if (stage === 'motion' || stage === 'repair-motion') {
     const oneShot = shotNumber !== undefined;
+    const provider = settings.media.videoProvider ?? 'google-flow';
+    const useReference = provider === 'google-flow' || settings.media.vidsUseReference;
     if (oneShot && plan.scenes[repairIndex]?.mediaType !== 'video') throw Error('Choose a moving shot by number.');
     for (const [i,s] of plan.scenes.entries()) {
       if (oneShot && i !== repairIndex) continue;
       if (s.mediaType !== 'video' || (!repairing && asset(doc,i)?.mediaType === 'video')) continue;
       const prompt = repairing ? s.videoPrompt + '\nCorrection for this take: ' + direction : s.videoPrompt;
-      const referenceImagePath = imagePath(doc,i);
+      const referenceImagePath = useReference ? imagePath(doc,i) : undefined;
       const jobs = (await api('/flow/jobs?scriptId='+id)).jobs;
-      const take = digest(JSON.stringify([s.id,prompt,digest(fs.readFileSync(referenceImagePath)),settings.media.flowDuration,settings.media.flowResolution]));
+      const key = [s.id,prompt,referenceImagePath ? digest(fs.readFileSync(referenceImagePath)) : null,settings.media.flowDuration,settings.media.flowResolution];
+      const take = digest(JSON.stringify(provider === 'google-flow' ? key : [...key, provider]));
       const journal = path.join(directory,'motion-'+take+'.json');
-      let job = !repairing && jobs.find(j=>j.sceneIndex===i && !j.dryRun && ['running','queued','done'].includes(j.state) && j.referenceImagePath===referenceImagePath);
+      let job = !repairing && jobs.find(j=>j.sceneIndex===i && !j.dryRun && (j.provider ?? 'google-flow')===provider
+        && ['running','queued','done'].includes(j.state) && j.referenceImagePath===referenceImagePath
+        && (provider === 'google-flow' || j.prompt===prompt.trim()));
       if (fs.existsSync(journal)) {
         const previous = readJson(journal);
-        if (!previous.id) throw Error('Previous submission has an unknown outcome. Reconcile the Flow job before another purchase.');
+        if (!previous.id) throw Error('Previous submission has an unknown outcome. Reconcile the video job before another purchase.');
         const recorded = jobs.find(item=>item.id===previous.id);
-        const preflightFailure = recorded && recorded.state === 'error' && recorded.progress <= 5 && !recorded.log?.some(step=>step.step.includes('submit'));
+        const preflightFailure = recorded && recorded.state === 'error' && recorded.progress < 45 && !recorded.log?.some(step=>step.step.includes('submit'));
         job = preflightFailure ? undefined : {id:previous.id};
       }
       if (!job) {
         atomicJson(journal,{scene:s.id,submittedAt:new Date().toISOString()});
-        job = await api('/flow/jobs',{scriptId:id,sceneIndex:i,prompt,referenceImagePath,model:'veo-3.1-fast',
+        job = await api('/flow/jobs',{scriptId:id,sceneIndex:i,prompt,provider,referenceImagePath,model:'veo-3.1-fast',
           aspect:'portrait',duration:settings.media.flowDuration,resolution:settings.media.flowResolution,dryRun:false,voiceProvider:brief.voice?.provider || settings.voice.provider});
       }
       atomicJson(journal,{id:job.id,scene:s.id});

@@ -34,6 +34,7 @@ let changePromptDuringGeneration = false;
 let diagnoses = 0;
 let motionDirectorCalls = 0;
 const imageCalls = [];
+const videoCalls = [];
 let audioCalls = 0;
 let renderCalls = 0;
 const app = express(); app.use(express.json());
@@ -83,6 +84,18 @@ app.use('/api/accounts/default/profiles/shorts', (req, res) => {
   }
   if (req.path === '/supervisor/diagnose') { diagnoses++; return res.json({ recoveryAction: 'retry_stage' }); }
   if (req.path === '/editing/motion-director') { motionDirectorCalls++; return res.status(422).json({ error: 'Optional motion graphics unavailable for test.' }); }
+  if (req.path === '/flow/status') return res.json({ profileReady: true });
+  if (req.path === '/flow/jobs' && req.method === 'POST') {
+    videoCalls.push(req.body);
+    return res.json({ id: 'vids-test', state: 'done', result: { downloadId: 'vids-test' } });
+  }
+  if (req.path === '/flow/downloads/vids-test') return res.type('video/mp4').send(Buffer.from('fixture clip'));
+  if (req.path === '/media-import/autopilot-test/0') {
+    const scene = script.scenePlan.scenes[0];
+    const asset = { index: 0, mediaType: 'video', status: 'done', url: '/fixture.mp4', prompt: scene.videoPrompt };
+    script.generatedImages = [...(script.generatedImages || []).filter(item => item.index !== 0), asset];
+    return res.json({ asset, generatedImages: script.generatedImages });
+  }
   if (req.path === '/generate/image') {
     imageCalls.push(req.body.index);
     if (changePromptDuringGeneration && req.body.index === 1) {
@@ -301,6 +314,23 @@ try {
   assert.equal(motionDirectorCalls, beforeVisualRecovery.motionDirectorCalls + 1, 'optional graphics must not trigger a blocking retry loop');
   assert.equal(diagnoses, beforeVisualRecovery.diagnoses, 'optional graphics fall back to scene footage');
   assert.equal(uploadRequests.length, beforeVisualRecovery.uploads + 1);
+  await click('Close');
+
+  // Google Vids uses the same saved script and scene import path, with a video request for the selected provider.
+  await page.evaluate(() => { localStorage.removeItem('tubeflow:v1:default'); localStorage.setItem('tubeflow:v1', JSON.stringify({ channelId: 'default', section: 'shorts', tab: 'preview', selectedScriptId: 'autopilot-test' })); });
+  await page.reload({ waitUntil: 'networkidle0' });
+  const beforeVidsImages = imageCalls.length;
+  await click('Run Auto-Pilot');
+  await page.select('[aria-label="Video generator"]', 'google-vids');
+  await page.click('input[aria-label="Generate video scenes"]');
+  await page.$eval('#run-topic', input => { const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; setter.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.waitForFunction(() => { const button = document.querySelector('button[form="run-script-modal-form"]'); return button && !button.disabled; });
+  await page.click('button[form="run-script-modal-form"]');
+  await page.waitForFunction(() => document.body.textContent.includes('Production complete! Video exported to YouTube and topic recorded.'), { timeout: 30000 });
+  assert.equal(script.autoPilotSettings.media.videoProvider, 'google-vids');
+  assert.deepEqual(videoCalls.map(({ provider, aspect, useReferenceImage }) => [provider, aspect, useReferenceImage]), [['google-vids', 'portrait', false]]);
+  assert.deepEqual(imageCalls.slice(beforeVidsImages), [1], 'a text-to-video scene needs no image generation');
+  assert.ok(script.generatedImages.some(asset => asset.index === 0 && asset.mediaType === 'video'));
   await click('Close');
   await page.click('[aria-label="Profile and voices"]');
   await click('Topic Notes');

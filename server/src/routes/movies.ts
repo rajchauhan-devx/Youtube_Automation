@@ -43,6 +43,7 @@ function assertRevision(movie: Movie, req: Request) {
   if (movie.revision !== req.body?.revision) throw Object.assign(new Error('Movie changed. Reload before saving.'),{status:409});
 }
 function listShots(movie: Movie) { return movie.plan.scenes.flatMap(scene=>scene.shots); }
+const flowCreditsForShot = (shot: MovieShot) => shot.provider === 'google-vids' ? 0 : estimateFlowCost(shot.model, shot.duration);
 function scopeFile(movie: Movie, name: string) { return containedFile(generatedDir(),movie.id,name); }
 function withRoute(fn: (req:Request,res:Response)=>unknown) {
   return (req:Request,res:Response) => { void Promise.resolve().then(()=>fn(req,res)).catch(error=>{
@@ -60,7 +61,7 @@ function evidence(note: unknown) {
   return note.trim();
 }
 function details(movie: Movie) {
-  const jobs = flowJobsFor(movie.id).filter(job=>!job.dryRun).map(({id,sceneIndex,state,stage,progress,cost,error,result})=>({id,sceneIndex,state,stage,progress,cost,error,
+  const jobs = flowJobsFor(movie.id).filter(job=>!job.dryRun).map(({id,sceneIndex,state,stage,progress,cost,error,result,provider})=>({id,sceneIndex,state,stage,progress,cost,error,provider,
     url:result ? mediaUrl('flow/downloads/'+result.downloadId) : undefined}));
   const scores = Object.values(movie.cues).flatMap(asset=>asset.jobs || []).map(id=>{
     const job = getFlowMusicJob(id);
@@ -131,9 +132,9 @@ moviesRouter.post('/:id/actions',withRoute(async(req,res)=>{
   const cue=movie.plan.cues.find(c=>c.id===item);
   if (action==='start') {
     if (movie.stage!=='development') throw Error('Production already started.');
-    for (const shot of shots) if (shot.model==='veo-3.1-lite' && shot.duration!==8) throw Error('Veo 3.1 Lite requires 8-second shots.');
+    for (const shot of shots) if (shot.provider!=='google-vids' && shot.model==='veo-3.1-lite' && shot.duration!==8) throw Error('Veo 3.1 Lite requires 8-second shots.');
     if (!movie.plan.topic.trim() || !movie.plan.story.trim() || !movie.plan.screenplay.trim() || !shots.length || movie.plan.scenes.some(s=>!s.shots.length) || shots.some(s=>!s.boardPrompt.trim() || !s.videoPrompt.trim())) throw Error('Save the topic, story, screenplay and storyboard directions first.');
-    if (shots.reduce((n,s)=>n+estimateFlowCost(s.model,s.duration),0)>movie.plan.creditBudget) throw Error('The shot plan exceeds the approved credit budget.');
+    if (shots.reduce((n,s)=>n+flowCreditsForShot(s),0)>movie.plan.creditBudget) throw Error('The shot plan exceeds the approved Flow credit budget.');
     movie.stage='production';
     return res.json(details(save(movie)));
   }
@@ -210,11 +211,11 @@ moviesRouter.post('/:id/actions',withRoute(async(req,res)=>{
           throw Error('Finish and approve the chosen pilot scene before generating other scenes.');
         }
         const balance=getFlowCreditsInfo().credits;
-        const cost=estimateFlowCost(shot.model,shot.duration);
+        const cost=flowCreditsForShot(shot);
         if (balance!==null && balance<cost) throw Error('Insufficient Google Flow credits.');
         const direction=movie.plan.characters.find(c=>c.name===shot.speaker)?.direction;
         const performance=shot.dialogue ? 'Only '+shot.speaker+' speaks. Deliver exactly this dialogue: '+JSON.stringify(shot.dialogue)+'. Preserve natural mouth articulation and location ambience.' : 'Silent performance with natural location ambience.';
-        const job=await startFlowJob({scriptId:movie.id,sceneIndex:index,prompt:[shot.videoPrompt,direction,performance,typeof note==='string'?note.slice(0,1200):'','No score or lettering.'].filter(Boolean).join('\n'),model:shot.model,aspect:'landscape',duration:shot.duration,referenceImagePath:scopeFile(movie,asset.reference),dryRun:false,voiceProvider:'flow'},{episodeBudget:movie.plan.creditBudget,nativePerformance:true});
+        const job=await startFlowJob({scriptId:movie.id,sceneIndex:index,prompt:[shot.videoPrompt,direction,performance,typeof note==='string'?note.slice(0,1200):'','No score or lettering.'].filter(Boolean).join('\n'),provider:shot.provider,model:shot.model,aspect:'landscape',duration:shot.duration,referenceImagePath:scopeFile(movie,asset.reference),dryRun:false,voiceProvider:'flow'},{episodeBudget:movie.plan.creditBudget,nativePerformance:true});
         asset.jobs=[...new Set([...(asset.jobs||[]),job.id])];
         if (!movie.previewApproved) movie.pilotScene=sceneId;
         break;
@@ -224,7 +225,7 @@ moviesRouter.post('/:id/actions',withRoute(async(req,res)=>{
         const job=typeof take==='string' && flowJobStatus(take);
         if (!job || job.scriptId!==movie.id || job.sceneIndex!==index || !job.result) throw Error('Select a completed take from this shot.');
         const source=resolveFlowDownload(job.result.downloadId);
-        if (!source) throw Error('The Flow download is unavailable.');
+        if (!source) throw Error('The video download is unavailable.');
         const asset=assetFor(movie.shots,item);
         asset.approved='take-'+job.id+'.mp4';
         fs.copyFileSync(source,scopeFile(movie,asset.approved));

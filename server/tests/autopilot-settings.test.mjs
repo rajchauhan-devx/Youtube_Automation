@@ -31,6 +31,16 @@ test('run settings validate real controls and preserve independent graphics and 
   assert.equal(AutoPilotSettingsSchema.safeParse({ ...a, editing: { mode: 'custom', settings: {} } }).success, false);
 });
 
+test('older scripts default to Google Flow and Google Vids is persisted as a distinct generator', () => {
+  const legacy = structuredClone(settings);
+  delete legacy.media.videoProvider;
+  delete legacy.media.vidsUseReference;
+  assert.equal(AutoPilotSettingsSchema.parse(legacy).media.videoProvider, 'google-flow');
+  const chosen = { ...settings, media: { ...settings.media, videoProvider: 'google-vids', vidsUseReference: true } };
+  assert.deepEqual(AutoPilotSettingsSchema.parse(chosen), chosen);
+  assert.equal(AutoPilotSettingsSchema.safeParse({ ...chosen, media: { ...chosen.media, videoProvider: 'invalid' } }).success, false);
+});
+
 test('publishing preferences make scheduling explicit and reject a missing date', () => {
   const a = structuredClone(settings); a.youtube.publishMode = 'schedule';
   assert.equal(AutoPilotSettingsSchema.safeParse(a).success, false);
@@ -68,7 +78,7 @@ test('a per-run cloud engine reaches its own synthesis adapter without changing 
 test('HTTP settings persist before a run; invalid saves do not overwrite settings and Clear retains preferences', async () => {
   const script = { id: 'run-settings', name: 'Test template', status: 'draft', prompts: [], duration: 30, enableSubtitles: false, autoPilotSettings: settings };
   assert.equal((await post('/scripts', script)).status, 201);
-  const next = structuredClone(settings); next.media.flowResolution = '1080p'; next.graphics.enabled = false; next.captions = 'motion';
+  const next = structuredClone(settings); next.media.flowResolution = '1080p'; next.media.videoProvider = 'google-vids'; next.graphics.enabled = false; next.captions = 'motion';
   assert.equal((await post('/scripts/run-settings', { autoPilotSettings: next, editingProjectId: null }, 'PUT')).status, 200);
   const saved = await (await fetch(base + '/scripts/run-settings')).json(); assert.deepEqual(saved.autoPilotSettings, next); assert.equal(saved.editingProjectId, null);
   const before = renderRevision('run-settings');

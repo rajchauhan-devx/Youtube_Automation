@@ -8,6 +8,7 @@ import { safeSegment, containedFile } from '../paths.js';
 import { store } from '../store.js';
 import { isConversationalVideoMode } from '../channel-editorial.js';
 import { resolveTtsProvider } from '../omnivoice.js';
+import type { VideoProvider } from '../video-providers.js';
 import {
   hasSpeakerDialogueTags,
   extractSpeakerName,
@@ -17,7 +18,7 @@ import {
 
 export type FlowJobState = 'queued' | 'running' | 'done' | 'error' | 'cancelled';
 export type FlowModel = 'veo-3.1-lite' | 'veo-3.1-fast' | 'veo-3.1-quality' | 'omni-flash';
-export type FlowVideoProvider = 'google-flow' | 'google-vids';
+export type FlowVideoProvider = VideoProvider;
 
 export interface FlowJobSpec {
   scriptId: string;
@@ -319,12 +320,12 @@ async function submitFlowJob(spec: FlowJobSpec, options: FlowProductionOptions):
   }
   let prompt = (spec.prompt || '').trim();
 
-  // ONLY inject native Hindi lip-sync instructions when conversational/Flow-dialogue mode is explicitly active AND Google Flow is the selected voice engine:
+  // Inject native dialogue only when conversational video and the native video voice are selected.
   const scriptDoc = findScriptForFlow(spec.scriptId);
   const isFlowVoice = isFlowVoiceEngine(scriptDoc, spec);
   const isConv = Boolean(scriptDoc && (isConversationalVideoMode({ script: scriptDoc }) || scriptDoc.conversational === true || scriptDoc.isConversational === true));
-  const isConvFlow = Boolean(!isVids && isFlowVoice && isConv);
-  if (isConvFlow && scriptDoc) {
+  const isNativeDialogue = Boolean(isFlowVoice && isConv);
+  if (isNativeDialogue && scriptDoc) {
     const scene = scriptDoc.scenePlan?.scenes?.[spec.sceneIndex] || scriptDoc.scenes?.[spec.sceneIndex];
     if (scene) {
       const speaker = normalizeCharacterName(scene.speaker || extractSpeakerName(scene.narration || ''));
@@ -344,8 +345,8 @@ async function submitFlowJob(spec: FlowJobSpec, options: FlowProductionOptions):
       }
     }
   }
-  if (!isVids) prompt = cleanFlowPrompt(prompt, { stripLipSync: !(isConvFlow || options.nativePerformance) });
-  if (!isVids && !isConvFlow && scriptDoc && prompt && !/no speaking|no talking|without speech|silent visual/i.test(prompt)) {
+  if (!isVids) prompt = cleanFlowPrompt(prompt, { stripLipSync: !(isNativeDialogue || options.nativePerformance) });
+  if (!isVids && !isNativeDialogue && scriptDoc && prompt && !/no speaking|no talking|without speech|silent visual/i.test(prompt)) {
     prompt = `${prompt.replace(/[.!?]+$/, '')}. Silent visual scene only, composed expressions with no speaking or mouth movement.`;
   }
   if (prompt.length < 10) throw new Error('Prompt is too short. Paste the full scene videoPrompt (80+ words ideal).');

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { editingPreset, validateEditingSettings, type EditingSettings } from './auto-edit.js';
 import { SELECTIVE_MOTION_DIRECTION, isImageOnlyShorts } from './motion-editorial-policy.js';
 import { defaultPresenter, type PresenterSettings } from './presenter-settings.js';
+import { videoProviders } from './video-providers.js';
 
 export const VoiceProvider = z.enum(['default', 'google', 'edge', 'openrouter', 'omni', 'flow', 'sarvam', 'elevenlabs']);
 
@@ -41,6 +42,8 @@ export const AutoPilotSettingsSchema = z.strictObject({
     seedMode: z.enum(['random', 'fixed']), seed: z.number().int().min(0).max(2147483647),
     flowEnabled: z.boolean(), flowResolution: z.enum(['720p', '1080p']),
     flowDuration: z.union([z.literal(4), z.literal(6), z.literal(8)]),
+    videoProvider: z.enum(videoProviders).default('google-flow'),
+    vidsUseReference: z.boolean().default(false),
     allowImageFallback: z.boolean(),
     videoOnly: z.boolean().default(false),
   }),
@@ -125,7 +128,7 @@ export function defaultAutoPilotSettings(script: { section?: string; name?: stri
   const flowOptIn = Boolean(script.conversational ?? script.isConversational);
   return {
     version: 1,
-    media: { imageProvider: 'google', imageQuality: 'standard', seedMode: 'random', seed: 42, flowEnabled: flowOptIn, flowResolution: '720p', flowDuration: 8, allowImageFallback: true, videoOnly: false },
+    media: { imageProvider: 'google', imageQuality: 'standard', seedMode: 'random', seed: 42, flowEnabled: flowOptIn, flowResolution: '720p', flowDuration: 8, videoProvider: 'google-flow', vidsUseReference: false, allowImageFallback: true, videoOnly: false },
     voice: { provider: 'google', language: 'auto', voiceId: defaultGoogleVoice(script.generatedAudio?.[0]?.language === 'hi' ? 'hi' : 'en'), rate: 0, pitch: 0, speed: 1 },
     captions: script.enableSubtitles === true ? 'motion' : 'off',
     graphics: { enabled: imageOnly, mode: 'images', density: 'balanced', treatment: 'auto', style: SELECTIVE_MOTION_DIRECTION, model: '' },

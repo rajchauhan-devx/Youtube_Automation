@@ -4,6 +4,7 @@ import { Play, Square, Loader2, UserCheck, RefreshCw, Rocket, Calendar, Clock, C
 import { useWorkspaceApi } from '../../services/workspaceApi';
 import { preferredVoice, rememberVoice, type SavedVoice } from '../../services/voiceLibrary';
 import { narrationOptions, type AutoPilotSettings } from '../../../server/src/services/autopilot-settings';
+import { videoProviderLabels, videoProviders, type VideoProvider } from '../../../server/src/services/video-providers';
 import { defaultPresenter, type PresenterSettings } from '../../../server/src/services/presenter-settings';
 import { PresenterPreview, type PresenterAvatar } from '../editor/PresenterPanel';
 import { editingPreset, type EditingSettings } from '../../../server/src/services/auto-edit';
@@ -312,6 +313,7 @@ export function AutoPilotSettingsPanel({
   const isChest = presenterValue.crop.x === 32 && presenterValue.crop.y === 2 && presenterValue.crop.width === 40 && presenterValue.crop.height === 67;
   const isTight = Boolean(tight && Math.abs(presenterValue.crop.x - tight.x) < 1 && Math.abs(presenterValue.crop.width - tight.width) < 1 && Math.abs(presenterValue.crop.height - tight.height) < 1);
   const presenterFramingMode = isTight ? 'tight' : isFull ? 'full' : isChest ? 'chest' : 'custom';
+  const isVids = value.media.videoProvider === 'google-vids';
 
   return (
     <div className="space-y-3" aria-label="Auto-Pilot production settings">
@@ -346,6 +348,9 @@ export function AutoPilotSettingsPanel({
           {value.media.seedMode === 'fixed' && (
             <NumberInput label="Image seed" value={value.media.seed} min={0} max={2147483647} onChange={seed => patch('media', { seed })} />
           )}
+          <Select label="Video generator" value={value.media.videoProvider}
+            choices={videoProviders.map(provider => [provider, videoProviderLabels[provider]] as const)}
+            onChange={videoProvider => patch('media', { videoProvider: videoProvider as VideoProvider })} />
         </div>
         <Toggle
           label="Video only — every scene is a video clip (no stills)"
@@ -355,23 +360,23 @@ export function AutoPilotSettingsPanel({
             : { videoOnly })}
         />
         {value.media.videoOnly && (
-          <p className="text-xs text-muted">Disables still-image fallback entirely: each scene must produce a full Google Flow video clip, or the run fails fast. Requires a signed-in Flow profile and account credits. Keyframe images are still generated as Flow reference frames and thumbnail fallback.</p>
+          <p className="text-xs text-muted">Every scene must produce a video clip. The run pauses for a generation or sign-in error.</p>
         )}
-        <Toggle label="Generate video scenes with Google Flow" checked={value.media.flowEnabled} onChange={flowEnabled => patch('media', flowEnabled ? { flowEnabled } : { flowEnabled, videoOnly: false })} disabled={value.media.videoOnly} />
+        <Toggle label="Generate video scenes" checked={value.media.flowEnabled} onChange={flowEnabled => patch('media', flowEnabled ? { flowEnabled } : { flowEnabled, videoOnly: false })} disabled={value.media.videoOnly} />
         {value.media.flowEnabled && (
           <>
             <div className="grid gap-3 sm:grid-cols-2">
               <Select
-                label="Flow video quality"
+                label="Video quality"
                 value={value.media.flowResolution}
                 choices={[
-                  ['720p', '720p · Fast'],
-                  ['1080p', '1080p · Upscaled'],
+                  ['720p', isVids ? '720p' : '720p · Fast'],
+                  ['1080p', isVids ? '1080p' : '1080p · Upscaled'],
                 ]}
                 onChange={flowResolution => patch('media', { flowResolution: flowResolution as '720p' | '1080p' })}
               />
               <Select
-                label="Flow clip duration"
+                label="Video clip duration"
                 value={value.media.flowDuration}
                 choices={[
                   [4, '4 seconds'],
@@ -381,8 +386,9 @@ export function AutoPilotSettingsPanel({
                 onChange={duration => patch('media', { flowDuration: Number(duration) as 4 | 6 | 8 })}
               />
             </div>
-            <p className="text-xs text-muted">Uses Veo 3.1 Fast for scenes marked as video by the script. An image-only template stays image-only. Flow uses your connected account’s credits.</p>
-            <Toggle label="Use still images if Flow is unavailable" checked={value.media.allowImageFallback} onChange={allowImageFallback => patch('media', { allowImageFallback })} disabled={value.media.videoOnly} />
+            <p className="text-xs text-muted">{isVids ? 'Google Vids uses the AI video quota on your connected Google account.' : 'Google Flow uses Veo 3.1 Fast and draws from your Flow credits.'}</p>
+            {isVids && <Toggle label="Use scene images as Google Vids references" checked={value.media.vidsUseReference} onChange={vidsUseReference => patch('media', { vidsUseReference })} />}
+            <Toggle label="Use still images if video generation fails" checked={value.media.allowImageFallback} onChange={allowImageFallback => patch('media', { allowImageFallback })} disabled={value.media.videoOnly} />
           </>
         )}
         <p className="text-xs text-muted">Final MP4: {profile === 'shorts' ? '1080 × 1920 · Portrait' : '1920 × 1080 · Landscape'}. Image provider fallback follows the Generation tab’s configured availability.</p>

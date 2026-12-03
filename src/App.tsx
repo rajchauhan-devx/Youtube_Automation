@@ -52,6 +52,7 @@ import { AutoPilotModal } from './components/autopilot/AutoPilotModal';
 import { AUTO_PILOT_STAGES, type AutoPilotState, type AutoPilotStage } from './services/autoPilotTypes';
 import { editingRequest, type EditingPayload } from './services/editingApi';
 import { AutoPilotSettingsSchema, autoPilotSettingsForNewRun, isAncientDharmaShorts, narrationOptions, type AutoPilotSettings } from '../server/src/services/autopilot-settings';
+import { videoProviderLabels } from '../server/src/services/video-providers';
 import { executeSupervisedStage, runPreflightSupervision } from './services/supervisor';
 
 const DYNAMIC_SCENE_MOTIONS = ['zoom-in', 'pan-right', 'zoom-out', 'pan-left', 'drift-in', 'pan-up', 'drift-out'] as const;
@@ -825,6 +826,9 @@ export default function App() {
     let startStage = resumeFrom ?? 0;
     const originalInstructions = instructions;
     const imageEngine = { google: 'Google Cloud', cloudflare: 'Cloudflare', local: 'Local image model' }[runSettings.media.imageProvider];
+    const videoProvider = runSettings.media.videoProvider;
+    const isVids = videoProvider === 'google-vids';
+    const videoEngine = videoProviderLabels[videoProvider];
     if (runSettings.voice.language !== 'auto') instructions += `\nNarration language selected for this run: ${runSettings.voice.language === 'hi' ? 'Hindi / Hinglish' : 'English'}. Write all spoken narration in this language.`;
     setSelectedScriptId(scriptId);
 
@@ -987,7 +991,7 @@ export default function App() {
       });
       if (hasPendingFlowVideos && startStage >= 4) {
         startStage = 4;
-        addAutoPilotLog('generate_images', 'Google Flow video generation is enabled, but video scenes currently only have still keyframes. Generating Google Flow video clips...', 'info');
+        addAutoPilotLog('generate_images', `Resuming unfinished video scenes with ${videoEngine}.`, 'info');
         enterStage(AUTO_PILOT_STAGES[startStage].id);
       }
 
@@ -1205,7 +1209,7 @@ export default function App() {
           const flowStatusRes = await fetch('/api/flow/status', { signal: controller.signal });
           const flowStatusData = flowStatusRes.ok ? await flowStatusRes.json() : null;
           if (!flowStatusData?.profileReady) {
-            throw new Error('Video-only mode requires Google Flow. Sign in to Flow in the Media settings (or turn off Video only) before running this profile.');
+            throw new Error(`Video-only mode requires a signed-in ${videoEngine} session. Connect the Google account in Media settings and resume.`);
           }
           addAutoPilotLog('generate_images', 'Video-only mode: still-image fallback disabled — every scene will be a full video clip.', 'info');
         }
@@ -1236,7 +1240,7 @@ export default function App() {
             addAutoPilotLog('generate_images', `Scene ${i + 1}: reusing the saved visual.`, 'info');
             continue;
           }
-          if (!savedAsset) {
+          async function generateKeyframe() {
             const genRes = await fetch('/api/generate/image', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -1269,35 +1273,37 @@ export default function App() {
               throw new Error(`Scene ${i + 1} image generation failed: ${errText.slice(0, 250)}`);
             }
           }
+          if (!savedAsset && (!needsVideo || !isVids || runSettings.media.vidsUseReference)) await generateKeyframe();
 
           // If this scene is a video scene (mediaType === 'video' or in mixed section):
           const isVideoScene = flowAvailableThisRun && isPlannedVideo;
           if (isVideoScene) {
+            let activeVideoJobId: string | undefined;
             try {
               setAutoPilotState((prev) => ({
                 ...prev,
-                statusMessage: `Google Flow: Checking AI video worker for Scene ${i + 1}...`,
+                statusMessage: `${videoEngine}: Checking video generation for Scene ${i + 1}...`,
               }));
-              const flowStatusRes = await fetch('/api/flow/status');
+              const flowStatusRes = await fetch('/api/flow/status', { signal: controller.signal });
               const flowStatusData = flowStatusRes.ok ? await flowStatusRes.json() : null;
 
               if (flowStatusData?.profileReady) {
                 const videoPrompt = (scenesToRender[i] as any).videoPrompt || scenePrompt;
                 const aspect = section === 'shorts' ? 'portrait' : 'landscape';
                 let videoImported = false;
-                const MAX_VIDEO_ATTEMPTS = 2;
+                const MAX_VIDEO_ATTEMPTS = isVids ? 1 : 2;
 
                 for (let videoAttempt = 1; videoAttempt <= MAX_VIDEO_ATTEMPTS && !videoImported; videoAttempt++) {
                   if (videoAttempt > 1) {
-                    addAutoPilotLog('generate_images', `[FLOW] Retrying video generation for Scene ${i + 1} (attempt ${videoAttempt}/${MAX_VIDEO_ATTEMPTS})...`, 'info');
+                    addAutoPilotLog('generate_images', `${videoEngine}: Retrying Scene ${i + 1} (attempt ${videoAttempt}/${MAX_VIDEO_ATTEMPTS})...`, 'info');
                     await new Promise((r) => setTimeout(r, 2000));
                     await checkPauseOrAbort();
                   } else {
-                    addAutoPilotLog('generate_images', `[FLOW] Generating video for Scene ${i + 1} via Veo 3.1...`, 'gemini');
+                    addAutoPilotLog('generate_images', `${videoEngine}: Generating video for Scene ${i + 1}...`, 'gemini');
                   }
                   setAutoPilotState((prev) => ({
                     ...prev,
-                    statusMessage: `Google Flow: Rendering Scene ${i + 1} video with Veo 3.1${videoAttempt > 1 ? ` (retry ${videoAttempt}/${MAX_VIDEO_ATTEMPTS})` : ''}...`,
+                    statusMessage: `${videoEngine}: Rendering Scene ${i + 1}${videoAttempt > 1 ? ` (retry ${videoAttempt}/${MAX_VIDEO_ATTEMPTS})` : ''}...`,
                   }));
 
                   const flowJobRes = await fetch('/api/flow/jobs', {
@@ -1307,6 +1313,8 @@ export default function App() {
                       scriptId,
                       sceneIndex: i,
                       prompt: videoPrompt,
+                      provider: videoProvider,
+                      useReferenceImage: isVids && runSettings.media.vidsUseReference,
                       model: 'veo-3.1-fast',
                       aspect,
                       duration: runSettings.media.flowDuration,
@@ -1320,18 +1328,19 @@ export default function App() {
                   if (flowJobRes.ok) {
                     const flowJobData = await flowJobRes.json();
                     let jobResult = flowJobData;
+                    activeVideoJobId = jobResult.id;
                     while (jobResult.state === 'queued' || jobResult.state === 'running') {
                       await new Promise((r) => setTimeout(r, 3000));
                       await checkPauseOrAbort();
-                      const pollRes = await fetch(`/api/flow/jobs/${jobResult.id}`);
-                      if (pollRes.ok) {
-                        jobResult = await pollRes.json();
-                        setAutoPilotState((prev) => ({
-                          ...prev,
-                          statusMessage: `Google Flow: Generating Scene ${i + 1} video (${jobResult.stage || 'generating'} ${jobResult.progress || 0}%)...`,
-                        }));
-                      }
+                      const pollRes = await fetch(`/api/flow/jobs/${jobResult.id}`, { signal: controller.signal });
+                      if (!pollRes.ok) throw new Error(`Could not check the submitted ${videoEngine} job for scene ${i + 1}.`);
+                      jobResult = await pollRes.json();
+                      setAutoPilotState((prev) => ({
+                        ...prev,
+                        statusMessage: `${videoEngine}: Generating Scene ${i + 1} video (${jobResult.stage || 'generating'} ${jobResult.progress || 0}%)...`,
+                      }));
                     }
+                    activeVideoJobId = undefined;
 
                     if (jobResult.state === 'done' && jobResult.result?.downloadId) {
                       const dl = await fetch(`/api/flow/downloads/${jobResult.result.downloadId}`);
@@ -1345,6 +1354,7 @@ export default function App() {
                         if (importRes.ok) {
                           const importJson = await importRes.json();
                           if (importJson.generatedImages) {
+                            currentScript.generatedImages = importJson.generatedImages;
                             patchScriptState(scriptId, { generatedImages: importJson.generatedImages });
                             await persistScript(scriptId, { generatedImages: importJson.generatedImages });
                           }
@@ -1354,26 +1364,29 @@ export default function App() {
                         }
                       }
                     } else if (jobResult.state === 'error') {
-                      const isAuth = jobResult.overseerCode === 'AUTH_EXPIRED' || /auth-expired|login required|signed out/i.test(jobResult.error || '');
+                      const isAuth = jobResult.overseerCode === 'AUTH_EXPIRED' || /auth-expired|login required|signed out|needs Google sign-in|needs access|has access to AI video/i.test(jobResult.error || '');
                       const isPolicy = jobResult.overseerCode === 'POLICY_VIOLATION' || /policy|violate|violat|offensive|prohibited/i.test(jobResult.error || '');
-                      if (isAuth) {
-                        if (videoOnly) throw new Error(`Video-only mode: Google Flow login expired (Scene ${i + 1}). Reconnect Flow and resume.`);
+                      if (isVids && (videoOnly || !runSettings.media.allowImageFallback)) throw new Error(jobResult.error || `Scene ${i + 1}: ${videoEngine} could not generate the video.`);
+                      const vidsUnavailable = isVids && /quota|(?:reached|exceeded).*(?:limit)|image-use acknowledgement/i.test(jobResult.error || '');
+                      if (isAuth || vidsUnavailable) {
+                        if (videoOnly) throw new Error(`Video-only mode: ${videoEngine} login expired (Scene ${i + 1}). Reconnect the account and resume.`);
                         flowAvailableThisRun = false;
-                        addAutoPilotLog('generate_images', `Google Flow login expired. Using reference keyframes for subsequent video scenes.`, 'warn');
+                        addAutoPilotLog('generate_images', `${videoEngine} is unavailable. ${jobResult.error || 'Check the Google sign-in.'} Using still images for subsequent scenes.`, 'warn');
                         break;
                       } else if (isPolicy) {
-                        addAutoPilotLog('generate_images', `Scene ${i + 1} video prompt flagged by Google Flow safety policy. Gracefully falling back to reference keyframe for this scene. Continuing video generation for remaining scenes...`, 'warn');
+                        addAutoPilotLog('generate_images', `Scene ${i + 1}: ${videoEngine} rejected the video prompt. Using a still image for this scene.`, 'warn');
                         break;
                       } else if (videoAttempt < MAX_VIDEO_ATTEMPTS) {
-                        addAutoPilotLog('generate_images', `Scene ${i + 1} video attempt ${videoAttempt} error: ${jobResult.error || 'Flow error'}. Retrying video generation...`, 'info');
+                        addAutoPilotLog('generate_images', `Scene ${i + 1} video attempt ${videoAttempt}: ${jobResult.error || videoEngine + ' error'}. Retrying video generation...`, 'info');
                       } else {
-                        addAutoPilotLog('generate_images', `Scene ${i + 1} video note: ${jobResult.error || 'Flow error'}. Using reference keyframe for this scene. Continuing video generation for remaining scenes...`, 'warn');
+                        addAutoPilotLog('generate_images', `Scene ${i + 1}: ${jobResult.error || videoEngine + ' error'}. Using a still image for this scene.`, 'warn');
                       }
                     }
                   } else {
                     const errJson = await flowJobRes.json().catch(() => ({}));
-                    const errMsg = errJson.error || `Flow job failed to start (${flowJobRes.status})`;
-                    if (/already running/i.test(errMsg)) {
+                    const errMsg = errJson.error || `${videoEngine} job failed to start (${flowJobRes.status})`;
+                    if (isVids && (videoOnly || !runSettings.media.allowImageFallback)) throw new Error(errMsg);
+                    if (!isVids && /already running/i.test(errMsg)) {
                       addAutoPilotLog('generate_images', `Scene ${i + 1}: Waiting for in-flight Flow job to finish...`, 'info');
                       for (let poll = 0; poll < 45 && !videoImported; poll++) {
                         await new Promise((r) => setTimeout(r, 4000));
@@ -1381,7 +1394,7 @@ export default function App() {
                         const activeRes = await fetch(`/api/flow/jobs?scriptId=${encodeURIComponent(scriptId)}`);
                         if (activeRes.ok) {
                           const activeData = await activeRes.json();
-                          const matching = (activeData.jobs || []).find((j: any) => j.sceneIndex === i && (j.state === 'done' || j.state === 'error'));
+                          const matching = (activeData.jobs || []).find((j: any) => (j.provider ?? 'google-flow') === videoProvider && j.sceneIndex === i && (j.state === 'done' || j.state === 'error'));
                           if (matching && matching.state === 'done' && matching.result?.downloadId) {
                             const dl = await fetch(`/api/flow/downloads/${matching.result.downloadId}`);
                             if (dl.ok) {
@@ -1394,6 +1407,7 @@ export default function App() {
                               if (importRes.ok) {
                                 const importJson = await importRes.json();
                                 if (importJson.generatedImages) {
+                                  currentScript.generatedImages = importJson.generatedImages;
                                   patchScriptState(scriptId, { generatedImages: importJson.generatedImages });
                                   await persistScript(scriptId, { generatedImages: importJson.generatedImages });
                                 }
@@ -1410,39 +1424,38 @@ export default function App() {
                       if (videoImported) break;
                     }
                     if (videoAttempt < MAX_VIDEO_ATTEMPTS) {
-                      addAutoPilotLog('generate_images', `Scene ${i + 1} Flow notice: ${errMsg}. Retrying...`, 'info');
+                      addAutoPilotLog('generate_images', `Scene ${i + 1} ${videoEngine}: ${errMsg}. Retrying...`, 'info');
                     } else {
-                      addAutoPilotLog('generate_images', `Scene ${i + 1} Flow notice: ${errMsg}`, 'warn');
+                      addAutoPilotLog('generate_images', `Scene ${i + 1} ${videoEngine}: ${errMsg}`, 'warn');
                     }
                   }
                 }
               } else {
-                if (videoOnly) throw new Error(`Video-only mode: the Google Flow worker is not signed in (Scene ${i + 1}). Connect Flow and resume.`);
+                if (videoOnly || !runSettings.media.allowImageFallback) throw new Error(`Scene ${i + 1}: connect the Google account for ${videoEngine} and resume.`);
                 flowAvailableThisRun = false;
-                addAutoPilotLog('generate_images', `Scene ${i + 1}: Flow video worker is not signed in. Using reference keyframe.`, 'info');
+                addAutoPilotLog('generate_images', `Scene ${i + 1}: connect the Google account for ${videoEngine}. Using a still image.`, 'info');
               }
             } catch (videoErr) {
-              if (videoOnly) throw videoErr instanceof Error ? videoErr : new Error(String(videoErr));
+              if (controller.signal.aborted) {
+                if (activeVideoJobId) void fetch(`/api/flow/jobs/${activeVideoJobId}/cancel`, { method: 'POST' }).catch(() => {});
+                throw videoErr;
+              }
+              if (videoOnly || !runSettings.media.allowImageFallback) throw videoErr instanceof Error ? videoErr : new Error(String(videoErr));
               const isAuth = /auth-expired|login required|signed out/i.test(videoErr instanceof Error ? videoErr.message : '');
               if (isAuth) {
                 flowAvailableThisRun = false;
-                addAutoPilotLog('generate_images', `Google Flow login expired. Using reference keyframes for subsequent video scenes.`, 'warn');
+                addAutoPilotLog('generate_images', `${videoEngine} login expired. Using still images for subsequent video scenes.`, 'warn');
               } else {
                 addAutoPilotLog('generate_images', `Scene ${i + 1} video notice: ${videoErr instanceof Error ? videoErr.message : 'Kept reference keyframe'}. Continuing video generation for remaining scenes...`, 'warn');
               }
             }
           }
-          if (videoOnly && isPlannedVideo) {
-            const check = await fetch(`/api/scripts/${encodeURIComponent(scriptId)}`, { signal: controller.signal });
-            const saved = await check.json() as Script;
-            if (!saved.generatedImages?.some(asset => asset.index === i && asset.mediaType === 'video' && asset.status === 'done'))
-              throw new Error(`Video-only mode: scene ${i + 1} did not produce a video clip. Resolve the Google Flow error (or disable Video only) before continuing.`);
-          } else if (isVideoScene && !runSettings.media.allowImageFallback) {
-            const check = await fetch(`/api/scripts/${encodeURIComponent(scriptId)}`, { signal: controller.signal });
-            const saved = await check.json() as Script;
-            if (!saved.generatedImages?.some(asset => asset.index === i && asset.mediaType === 'video' && asset.status === 'done'))
-              throw new Error(`Flow video is required for scene ${i + 1}. Enable still-image fallback or resolve the Flow error before continuing.`);
+          const hasSavedVideo = currentScript.generatedImages?.some(asset => asset.index === i && asset.mediaType === 'video' && asset.status === 'done'
+            && (!asset.prompt || asset.prompt === scenePrompt || asset.prompt === (scenesToRender[i] as any).videoPrompt));
+          if (isPlannedVideo && !hasSavedVideo && (videoOnly || !runSettings.media.allowImageFallback)) {
+            throw new Error(`${videoEngine} did not produce the required clip for scene ${i + 1}. Check the generation error before resuming.`);
           }
+          if (isVideoScene && isVids && !hasSavedVideo && !savedAsset && !runSettings.media.vidsUseReference) await generateKeyframe();
         }
 
         // Reconcile scene plan media types with actual generated assets to prevent compositor validation mismatch

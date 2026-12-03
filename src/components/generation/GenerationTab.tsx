@@ -11,6 +11,7 @@ import {
   Download,
   Zap,
   Image as ImageIcon,
+  Film,
   Music,
   Copy,
   Loader2,
@@ -50,9 +51,11 @@ export function GenerationTab({
   onUpdate: (patch: Partial<Script>) => void;
   onVisualEdit?: () => void;
 }) {
-  const [generationSubTab, setGenerationSubTab] = useState<'images' | 'audio' | 'popups'>('images');
+  const [generationSubTab, setGenerationSubTab] = useState<'images' | 'videos' | 'audio' | 'popups'>('images');
   const { profile, account } = useWorkspaceApi();
   const mixedScenes = profile === 'mixed' || profile === 'shorts' || Boolean(script?.scenePlan?.scenes?.some(scene => scene.mediaType === 'video'));
+  const showVideoTab = profile === 'long' && (!mixedScenes || generationSubTab === 'videos');
+  const generationTabs = showVideoTab ? ['images', 'videos', 'audio', 'popups'] as const : ['images', 'audio', 'popups'] as const;
 
   return (
     <ErrorBoundary fallbackLabel="Generation Tab Error">
@@ -61,7 +64,9 @@ export function GenerationTab({
           <div role="tablist" aria-label="Generation type" className="flex items-center gap-1 rounded-xl bg-surface2/60 p-1" onKeyDown={event => {
             if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
             event.preventDefault();
-            const next = event.key === 'Home' ? 'images' : event.key === 'End' ? 'audio' : generationSubTab === 'images' ? 'audio' : 'images';
+            const index = generationTabs.findIndex(tab => tab === generationSubTab);
+            const offset = event.key === 'ArrowLeft' ? -1 : 1;
+            const next = event.key === 'Home' ? generationTabs[0] : event.key === 'End' ? generationTabs[generationTabs.length - 1] : generationTabs[(index + offset + generationTabs.length) % generationTabs.length];
             setGenerationSubTab(next);
             event.currentTarget.querySelector<HTMLButtonElement>(`#generation-${next}-tab`)?.focus();
           }}>
@@ -69,6 +74,10 @@ export function GenerationTab({
               className={`studio-tab-btn ${generationSubTab === 'images' ? 'bg-surface text-white shadow-sm' : 'text-gray-400 hover:text-white'}`}>
               <ImageIcon className="h-4 w-4" />{mixedScenes ? 'Images & videos' : 'Images'}
             </button>
+            {showVideoTab && <button type="button" role="tab" tabIndex={generationSubTab === 'videos' ? 0 : -1} id="generation-videos-tab" aria-selected={generationSubTab === 'videos'} aria-controls="generation-panel" onClick={() => setGenerationSubTab('videos')}
+              className={`studio-tab-btn ${generationSubTab === 'videos' ? 'bg-surface text-white shadow-sm' : 'text-gray-400 hover:text-white'}`}>
+              <Film className="h-4 w-4" />Videos
+            </button>}
             <button type="button" role="tab" tabIndex={generationSubTab === 'audio' ? 0 : -1} id="generation-audio-tab" aria-selected={generationSubTab === 'audio'} aria-controls="generation-panel" onClick={() => setGenerationSubTab('audio')}
               className={`studio-tab-btn ${generationSubTab === 'audio' ? 'bg-surface text-white shadow-sm' : 'text-gray-400 hover:text-white'}`}>
               <Music className="h-4 w-4" />Audio
@@ -81,8 +90,8 @@ export function GenerationTab({
           {onVisualEdit && <button className="flex items-center gap-2 text-xs font-medium text-gray-400 transition-colors hover:text-white" onClick={onVisualEdit}>Create visual edit <Play className="h-3 w-3" /></button>}
         </div>
         <div id="generation-panel" role="tabpanel" aria-labelledby={`generation-${generationSubTab}-tab`} className="flex min-h-0 flex-1 flex-col">
-        {generationSubTab === 'images' ? (
-          mixedScenes ? <MixedMediaContent key={`${account.id}:${profile}:${script?.id}`} script={script} onUpdate={onUpdate} /> : <ImageGenerationContent key={`${account.id}:${profile}:${script?.id}`} script={script} onUpdate={onUpdate} />
+        {generationSubTab === 'images' || generationSubTab === 'videos' ? (
+          mixedScenes || generationSubTab === 'videos' ? <MixedMediaContent key={`${account.id}:${profile}:${script?.id}`} script={script} onUpdate={onUpdate} /> : <ImageGenerationContent key={`${account.id}:${profile}:${script?.id}`} script={script} onUpdate={onUpdate} />
         ) : generationSubTab === 'audio' ? (
           <AudioGenerationContent script={script} onUpdate={onUpdate} />
         ) : (

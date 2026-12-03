@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Camera, Clapperboard, Film, Music2, Plus, RefreshCw } from 'lucide-react';
 import { antigravityMovieSteps, type MoviePlan } from '../../../server/src/services/movie-plan';
+import { videoProviders, videoProviderLabels, type VideoProvider } from '../../../server/src/services/video-providers';
 import { createWorkspaceUrl } from '../../services/workspaceApi';
 
-type Job = {id:string; sceneIndex?:number; state:string; stage?:string; error?:string; url?:string};
+type Job = {id:string; sceneIndex?:number; state:string; stage?:string; error?:string; url?:string; provider?:VideoProvider};
 type Asset = {reference?:string; approved?:string; jobs?:string[]; review?:string};
 type Cut = {state:string;error?:string;url?:string;seconds?:number;review?:string};
 type Draft = {
@@ -79,7 +80,7 @@ export function MoviesTab({accountId,accountName}:{accountId:string;accountName:
   }
   const locked=movie?.stage!=='development';
   const blocked=busy||dirty||locked===false;
-  const toolTabs=[['development','Development',Clapperboard],['video','Flow Video',Camera],['music','Flow Music',Music2],['editor','Editor & Export',Film]] as const;
+  const toolTabs=[['development','Development',Clapperboard],['video','Video Takes',Camera],['music','Flow Music',Music2],['editor','Editor & Export',Film]] as const;
   const media=(file:string)=>createWorkspaceUrl(accountId,'long','generate/file/'+movie?.id+'/'+file);
 
   return <div className="mx-auto max-w-6xl space-y-5">
@@ -152,6 +153,7 @@ export function MoviesTab({accountId,accountName}:{accountId:string;accountName:
           <textarea aria-label="Scene purpose" placeholder="What changes in this scene?" className={field} value={scene.purpose} onChange={e=>sceneChange(sceneIndex,{purpose:e.target.value})} />
           {scene.shots.map((shot,shotIndex)=>{
             const asset=movie.shots[shot.id];
+            const provider=shot.provider ?? 'google-flow';
             const jobs=movie.jobs.filter(j=>j.sceneIndex===flattened.findIndex(s=>s.id===shot.id));
             function patch(change:Partial<typeof shot>) {sceneChange(sceneIndex,{shots:scene.shots.map((s,i)=>i===shotIndex?{...s,...change}:s)});}
             return <details key={shot.id} className="rounded-xl border border-border bg-bg/50 p-3">
@@ -159,20 +161,21 @@ export function MoviesTab({accountId,accountName}:{accountId:string;accountName:
               <div className="mt-3 space-y-2">
                 <div className="grid gap-2 sm:grid-cols-3">
                   <input aria-label="Speaker" placeholder="Speaker" className={field} disabled={locked} value={shot.speaker} onChange={e=>patch({speaker:e.target.value})} />
-                  <select aria-label="Flow model" className={field} value={shot.model} onChange={e=>patch({model:e.target.value as typeof shot.model})}>{['veo-3.1-lite','veo-3.1-fast','veo-3.1-quality','omni-flash'].map(model=><option key={model}>{model}</option>)}</select>
+                  <select aria-label="Video generator" className={field} value={provider} onChange={e=>patch({provider:e.target.value as VideoProvider})}>{videoProviders.map(engine=><option key={engine} value={engine}>{videoProviderLabels[engine]}</option>)}</select>
+                  {provider==='google-flow'&&<select aria-label="Flow model" className={field} value={shot.model} onChange={e=>patch({model:e.target.value as typeof shot.model})}>{['veo-3.1-lite','veo-3.1-fast','veo-3.1-quality','omni-flash'].map(model=><option key={model}>{model}</option>)}</select>}
                   <input aria-label="Take seconds" className={field} type="number" min="4" max="10" value={shot.duration} onChange={e=>{const duration=Number(e.target.value);patch({duration,out:duration});}} />
                 </div>
                 <textarea aria-label="Exact spoken dialogue" className={field} placeholder="Exact spoken dialogue" disabled={locked} value={shot.dialogue} onChange={e=>patch({dialogue:e.target.value})} />
                 <textarea aria-label="Storyboard prompt" className={field} placeholder="Storyboard reference and framing" value={shot.boardPrompt} onChange={e=>patch({boardPrompt:e.target.value})} />
-                <textarea aria-label="Flow video prompt" className={field} placeholder="Performance, camera, movement and ambience" value={shot.videoPrompt} onChange={e=>patch({videoPrompt:e.target.value})} />
+                <textarea aria-label="Video prompt" className={field} placeholder="Performance, camera, movement and ambience" value={shot.videoPrompt} onChange={e=>patch({videoPrompt:e.target.value})} />
                 <div className="flex flex-wrap gap-2">
                   <button className={button} disabled={blocked} onClick={()=>action('board',shot.id)}>Generate board</button>
-                  <button className={button} disabled={blocked||!asset?.reference} onClick={()=>action('video',shot.id,undefined,repair)}>Generate Flow take</button>
+                  <button className={button} disabled={blocked||!asset?.reference} onClick={()=>action('video',shot.id,undefined,repair)}>Generate {videoProviderLabels[provider]} take</button>
                   {!locked&&<button className={button} onClick={()=>sceneChange(sceneIndex,{shots:scene.shots.filter(s=>s.id!==shot.id)})}>Remove shot</button>}
                 </div>
                 {asset?.reference&&<img className="w-full max-w-md rounded-lg" src={media(asset.reference)} alt="Storyboard reference" />}
                 {jobs.map(j=><div key={j.id} className="my-2 space-y-2 text-sm text-muted">
-                  <p>{j.stage||j.state}{j.error?' · '+j.error:''}</p>
+                  <p>{videoProviderLabels[j.provider ?? 'google-flow']} · {j.stage||j.state}{j.error?' · '+j.error:''}</p>
                   {j.url&&<><video className="w-full max-w-md rounded-lg" controls preload="metadata" src={j.url} /><button className={button} disabled={blocked||review.trim().length<6} onClick={()=>action('take',shot.id,j.id,review)}>Approve take</button></>}
                 </div>)}
               </div>
