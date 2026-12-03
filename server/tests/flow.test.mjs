@@ -42,4 +42,20 @@ test('short prompts and bad ids are rejected', async () => {
   assert.equal((await post('/jobs', { scriptId: '../evil', sceneIndex: 0, prompt: longPrompt })).status, 400);
 });
 
+test('Google Vids validates clip settings and keeps its dry run separate from Flow', async () => {
+  const spec = { scriptId: 'ep1', sceneIndex: 4, prompt: longPrompt, model: 'omni-flash', aspect: 'portrait', duration: 8, resolution: '1080p' };
+  const response = await post('/jobs', { ...spec, provider: 'google-vids' });
+  assert.equal(response.status, 202);
+  const vids = await response.json();
+  assert.equal(vids.provider, 'google-vids');
+  assert.equal(vids.preview.promptWrapped, longPrompt.trim());
+  assert.equal(vids.cost, 0);
+  assert.equal(vids.aspect, 'portrait');
+  assert.equal(vids.resolution, '1080p');
+  const flow = await (await post('/jobs', spec)).json();
+  assert.notEqual(vids.idempotencyKey, flow.idempotencyKey);
+  assert.equal((await post('/jobs', { ...spec, provider: 'google-vids', duration: 16 })).status, 400);
+  assert.equal((await post('/jobs', { ...spec, provider: 'unknown' })).status, 400);
+});
+
 test.after(async () => new Promise((resolve) => api.close(resolve)));

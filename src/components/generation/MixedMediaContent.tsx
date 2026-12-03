@@ -7,15 +7,22 @@ import { useWorkspaceApi } from '../../services/workspaceApi';
 import { GenerationDisclosure } from './GenerationDisclosure';
 import { CloudflareImagePanel, type ImageProviderMode } from './CloudflareImagePanel';
 import type { FlowCreditsState } from '../../../server/src/services/flow/credits';
+import type { FlowVideoProvider } from '../../../server/src/services/flow/jobs';
 
 interface FlowJobState {
   id: string;
+  provider?: FlowVideoProvider;
   state: 'queued' | 'running' | 'done' | 'error' | 'cancelled';
   stage: string;
   progress: number;
   error?: string;
   overseerCode?: string;
   result?: { downloadId: string; bytes: number };
+}
+
+function sceneVideoDuration(provider: FlowVideoProvider, spokenSeconds?: number, plannedSeconds?: number) {
+  if (provider === 'google-vids') return Math.min(15, Math.max(3, Math.round(spokenSeconds ?? plannedSeconds ?? 8)));
+  return Math.min(10, Math.max(4, Math.round(spokenSeconds ?? 8)));
 }
 
 // Per-scene Google Flow automation: start → poll → download → import.
@@ -210,8 +217,11 @@ function FlowAccountModal({ isOpen, onClose, credits, onUpdated }: FlowAccountMo
   );
 }
 
-function FlowVideoButton({ scriptId, sceneIndex, prompt, duration, aspect, defaultResolution = '720p', voiceProvider, disabled, hasReference, onEnsureReference, onImported, onError, onNotice }: {
+function FlowVideoButton({ scriptId, sceneIndex, prompt, duration, aspect, provider, workspaceFetch, useReferenceImage, defaultResolution = '720p', voiceProvider, disabled, hasReference, onEnsureReference, onImported, onError, onNotice }: {
   scriptId: string; sceneIndex: number; prompt: string; duration: number; aspect: 'portrait' | 'landscape';
+  provider: FlowVideoProvider;
+  workspaceFetch: typeof globalThis.fetch;
+  useReferenceImage: boolean;
   defaultResolution?: '720p' | '1080p';
   voiceProvider?: string;
   disabled: boolean;
@@ -224,6 +234,9 @@ function FlowVideoButton({ scriptId, sceneIndex, prompt, duration, aspect, defau
   const [credits, setCredits] = useState<FlowCreditsState | null>(null);
   const [resolution, setResolution] = useState<'720p' | '1080p'>(defaultResolution);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const isVids = provider === 'google-vids';
+  const engine = isVids ? 'Google Vids' : 'Flow';
+  const request = isVids ? workspaceFetch : globalThis.fetch;
 
   useEffect(() => {
     setResolution(defaultResolution);
@@ -246,7 +259,7 @@ function FlowVideoButton({ scriptId, sceneIndex, prompt, duration, aspect, defau
   useEffect(() => () => { if (timer.current) clearInterval(timer.current); }, []);
 
   async function poll(id: string): Promise<FlowJobState> {
-    const res = await globalThis.fetch(`/api/flow/jobs/${id}`);
+    const res = await request(`/api/flow/jobs/${id}`);
     const data = await res.json() as FlowJobState & { error?: string };
     if (!res.ok) throw new Error((data as { error?: string }).error || 'Flow job lookup failed.');
     return data;
@@ -257,7 +270,7 @@ function FlowVideoButton({ scriptId, sceneIndex, prompt, duration, aspect, defau
     setBusy(true);
     onError('');
     try {
-      if (onEnsureReference) {
+      if (onEnsureReference && !isVids) {
         onNotice('Ensuring 2D reference frame is generated…');
         try {
           await onEnsureReference();
@@ -265,16 +278,17 @@ function FlowVideoButton({ scriptId, sceneIndex, prompt, duration, aspect, defau
           console.warn('Reference generation error:', refErr);
         }
       }
-      onNotice('Validating Flow prompt (0 credits)…');
-      const res = await globalThis.fetch('/api/flow/jobs', {
+      onNotice(`Starting ${engine} video generation…`);
+      const res = await request('/api/flow/jobs', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scriptId, sceneIndex, prompt, model: 'veo-3.1-fast', aspect, duration, resolution, dryRun: false, voiceProvider }),
+        body: JSON.stringify({ scriptId, sceneIndex, prompt, provider, useReferenceImage, model: 'veo-3.1-fast', aspect, duration, resolution, dryRun: false, voiceProvider }),
       });
       const data = await res.json() as FlowJobState & { error?: string };
       if (!res.ok) throw new Error(data.error || 'Flow job failed to start.');
       setJob(data);
       if (data.state === 'done' && data.result) {
         await finishImport(data);
+        setBusy(false);
         return;
       }
       onNotice(data.stage || 'Flow job queued…');
@@ -307,22 +321,24 @@ function FlowVideoButton({ scriptId, sceneIndex, prompt, duration, aspect, defau
 
   async function finishImport(current: FlowJobState) {
     if (!current.result) return;
-    onNotice('Downloading Flow render…');
-    const dl = await globalThis.fetch(`/api/flow/downloads/${current.result.downloadId}`);
+    onNotice(`Downloading ${engine} render…`);
+    const dl = await request(`/api/flow/downloads/${current.result.downloadId}`);
     if (!dl.ok) throw new Error('Flow download missing. The job must be done first.');
     await onImported(new Blob([await dl.blob()], { type: 'video/mp4' }));
-    void loadCredits();
-    onNotice(`Scene ${sceneIndex + 1}: Flow video imported (${Math.round(current.result.bytes / 1024)} KB).`);
+    if (!isVids) void loadCredits();
+    onNotice(`Scene ${sceneIndex + 1}: ${engine} video imported (${Math.round(current.result.bytes / 1024)} KB).`);
   }
 
   async function cancel() {
     if (!job || busy === false) return;
     try {
-      await globalThis.fetch(`/api/flow/jobs/${job.id}/cancel`, { method: 'POST' });
+      const cancelRequest = job.provider === 'google-vids' ? workspaceFetch : globalThis.fetch;
+      const response = await cancelRequest(`/api/flow/jobs/${job.id}/cancel`, { method: 'POST' });
+      if (!response.ok) throw new Error(`Could not cancel the ${engine} job.`);
       if (timer.current) clearInterval(timer.current);
       setBusy(false);
       setJob(null);
-      onNotice('Flow job cancelled.');
+      onNotice(`${job.provider === 'google-vids' ? 'Google Vids' : 'Flow'} job cancelled.`);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Cancel failed.');
     }
@@ -346,23 +362,23 @@ function FlowVideoButton({ scriptId, sceneIndex, prompt, duration, aspect, defau
             onClick={() => setResolution('720p')}
             title="Fast native 720p MP4 download (~50s)"
           >
-            720p Fast
+            {isVids ? '720p' : '720p Fast'}
           </button>
           <button
             type="button"
             className={`rounded px-2 py-0.5 font-medium transition ${resolution === '1080p' ? 'bg-purple-600/50 text-purple-100 shadow-sm' : 'text-gray-400 hover:text-white'}`}
             onClick={() => setResolution('1080p')}
-            title="Flow AI Upscaled 1080p Full HD (~2 min)"
+            title={isVids ? '1080p in Google Vids' : 'Flow AI Upscaled 1080p Full HD (~2 min)'}
           >
-            1080p Upscaled
+            {isVids ? '1080p' : '1080p Upscaled'}
           </button>
         </div>
 
         {!running ? (
           <button type="button" disabled={disabled || busy} onClick={() => void start()}
             className="flex items-center gap-1.5 rounded bg-purple-500/25 px-2.5 py-1.5 text-xs font-semibold text-purple-100 hover:bg-purple-500/35 disabled:opacity-40"
-            title={hasReference ? "Generate video with Google Flow (using 2D image reference frame)" : "Generate video with Google Flow"}>
-            <Sparkles className="h-3.5 w-3.5 text-purple-300" /> Generate with Flow
+            title={`Generate video with ${engine}${hasReference ? ' using the scene reference image' : ''}`}>
+            <Sparkles className="h-3.5 w-3.5 text-purple-300" /> Generate with {engine}
           </button>
         ) : (
           <>
@@ -374,7 +390,7 @@ function FlowVideoButton({ scriptId, sceneIndex, prompt, duration, aspect, defau
         )}
       </div>
 
-      {credits?.status === 'exhausted' && (
+      {!isVids && credits?.status === 'exhausted' && (
         <p className="text-[11px] text-amber-300">The saved balance is below the estimated cost. Flow checks the available credits for your selected model when generating.</p>
       )}
 
@@ -405,6 +421,10 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
   const [showAccountModal, setShowAccountModal] = useState(false);
   const [flowCredits, setFlowCredits] = useState<FlowCreditsState | null>(null);
   const [flowResolution, setFlowResolution] = useState<'720p' | '1080p'>('720p');
+  const [videoProvider, setVideoProvider] = useState<FlowVideoProvider>('google-flow');
+  const [vidsReference, setVidsReference] = useState(false);
+  const isVids = videoProvider === 'google-vids';
+  const videoEngine = isVids ? 'Google Vids' : 'Flow';
 
   const loadFlowCredits = useCallback(async (refresh = false) => {
     try {
@@ -651,6 +671,7 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
     if (!script || operation.current || !indices.length) return;
     const queue = indices.filter(index => Boolean(scenes[index]));
     if (!queue.length) return;
+    const videoRequest = isVids ? fetch : globalThis.fetch;
 
     operation.current = true;
     stopRequested.current = false;
@@ -658,7 +679,7 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
     setGeneratingVideos(true);
     setStopping(false);
     setError('');
-    setNotice(`Starting batch Flow video generation for ${queue.length} scene(s) at ${flowResolution}…`);
+    setNotice(`Starting ${videoEngine} video generation for ${queue.length} scene(s) at ${flowResolution}…`);
 
     let completed = 0;
     try {
@@ -672,7 +693,8 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
         return !hasImg && !hasRef;
       });
 
-      if (anyNeedsRef && !stopRequested.current) {
+      if (isVids && vidsReference && anyNeedsRef) throw new Error('Add an image to each queued scene or turn off scene references.');
+      if (!isVids && anyNeedsRef && !stopRequested.current) {
         const online = await refreshModelStatus();
         if (!online && !stopRequested.current) {
           if (imageProviderRef.current === 'google') {
@@ -693,7 +715,7 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
         const scene = scenes[index];
         setActiveVideoIndex(index);
 
-        if (scene.mediaType !== 'video') {
+        if (!isVids && scene.mediaType !== 'video') {
           await toggleMediaType(index, 'video');
         }
 
@@ -703,7 +725,7 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
         );
         const hasExistingRef = Boolean(script.referenceFrames?.[index]?.url);
 
-        if (!hasExistingImg && !hasExistingRef && !stopRequested.current) {
+        if (!isVids && !hasExistingImg && !hasExistingRef && !stopRequested.current) {
           setNotice(`Generating 2D cartoon reference frame for Scene ${index + 1}…`);
           try {
             const imgRes = await fetch('/api/generate/image', {
@@ -726,20 +748,22 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
         const audio = script.generatedAudio?.find(item => item.sync?.timingMode === 'narration');
         const timing = audio?.sync?.scenes.find(item => item.sceneId === scene.id);
         const spokenSeconds = timing && audio?.sync ? (timing.endSample - timing.startSample) / audio.sync.sampleRate : undefined;
-        const duration = spokenSeconds !== undefined ? Math.min(10, Math.max(4, Math.round(spokenSeconds))) : 8;
+        const duration = sceneVideoDuration(videoProvider, spokenSeconds, scene.duration);
         const styleDnaPrompt = formatPromptWithChannelStyleDna(scene.imagePrompt, account);
         const prompt = scene.videoPrompt || styleDnaPrompt;
         const aspect = profile === 'shorts' ? 'portrait' : 'landscape';
 
-        setNotice(`Generating video ${completed + 1} of ${queue.length} · Scene ${index + 1} (${flowResolution}) (Submitting to Flow)…`);
+        setNotice(`Generating video ${completed + 1} of ${queue.length} · Scene ${index + 1} · ${videoEngine}…`);
 
-        const res = await globalThis.fetch('/api/flow/jobs', {
+        const res = await videoRequest('/api/flow/jobs', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             scriptId: script.id,
             sceneIndex: index,
             prompt,
+            provider: videoProvider,
+            useReferenceImage: vidsReference,
             model: 'veo-3.1-fast',
             aspect,
             duration,
@@ -758,28 +782,27 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
         let jobResult: FlowJobState = data;
         while (jobResult.state === 'queued' || jobResult.state === 'running') {
           if (stopRequested.current) {
-            await globalThis.fetch(`/api/flow/jobs/${jobResult.id}/cancel`, { method: 'POST' }).catch(() => {});
+            await videoRequest(`/api/flow/jobs/${jobResult.id}/cancel`, { method: 'POST' }).catch(() => {});
             break;
           }
           await new Promise(r => setTimeout(r, 3000));
-          const pollRes = await globalThis.fetch(`/api/flow/jobs/${jobResult.id}`);
-          if (pollRes.ok) {
-            jobResult = await pollRes.json();
-            setNotice(`Generating video ${completed + 1} of ${queue.length} · Scene ${index + 1} (${flowResolution}) · ${jobResult.stage} (${jobResult.progress}%)`);
-          }
+          const pollRes = await videoRequest(`/api/flow/jobs/${jobResult.id}`);
+          if (!pollRes.ok) throw new Error(`Could not read the ${videoEngine} job for Scene ${index + 1}.`);
+          jobResult = await pollRes.json();
+          setNotice(`Generating video ${completed + 1} of ${queue.length} · Scene ${index + 1} (${flowResolution}) · ${jobResult.stage} (${jobResult.progress}%)`);
         }
 
         if (stopRequested.current) break;
 
         if (jobResult.state === 'done' && jobResult.result) {
-          setNotice(`Downloading ${flowResolution} Flow video for Scene ${index + 1}…`);
-          const dl = await globalThis.fetch(`/api/flow/downloads/${jobResult.result.downloadId}`);
-          if (dl.ok) {
-            const blob = await dl.blob();
-            await importFlowBlob(blob, index);
-            completed++;
-            void loadFlowCredits();
-          }
+          setNotice(`Downloading ${flowResolution} ${videoEngine} video for Scene ${index + 1}…`);
+          const dl = await videoRequest(`/api/flow/downloads/${jobResult.result.downloadId}`);
+          if (!dl.ok) throw new Error(`Could not download the ${videoEngine} video for Scene ${index + 1}.`);
+          const blob = await dl.blob();
+          if (isVids && scene.mediaType !== 'video') await toggleMediaType(index, 'video');
+          await importFlowBlob(blob, index);
+          completed++;
+          if (!isVids) void loadFlowCredits();
         } else if (jobResult.state === 'error') {
           throw new Error(`Scene ${index + 1}: ${jobResult.error || 'Flow generation failed.'}`);
         }
@@ -789,7 +812,7 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
         setNotice(
           stopRequested.current
             ? `Stopped. Generated ${completed} of ${queue.length} video(s).`
-            : `Successfully generated and imported all ${completed} Flow video(s) at ${flowResolution}!`
+            : `Imported ${completed} ${videoEngine} video(s) at ${flowResolution}.`
         );
       }
     } catch (err) {
@@ -914,8 +937,14 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
           )}
           {scenes.length > 0 && (
             <div className="flex items-center rounded-lg border border-purple-500/40 bg-purple-600/25 p-0.5 shadow-sm">
+              <select aria-label="Video generator" value={videoProvider} disabled={locked}
+                onChange={event => setVideoProvider(event.target.value === 'google-vids' ? 'google-vids' : 'google-flow')}
+                className="mx-1 rounded border border-white/15 bg-gray-900 px-2 py-1 text-xs text-white">
+                <option value="google-flow">Google Flow</option>
+                <option value="google-vids">Google Vids</option>
+              </select>
               <button
-                disabled={Boolean(locked || flowCredits?.status === 'exhausted')}
+                disabled={Boolean(locked || (!isVids && flowCredits?.status === 'exhausted'))}
                 onClick={() => {
                   const targets = videoCount > 0
                     ? (missingVideos.length ? missingVideos : videoSceneIndices)
@@ -923,10 +952,10 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
                   void generateAllFlowVideos(targets);
                 }}
                 className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold text-purple-100 hover:bg-purple-600/40 disabled:opacity-40 transition"
-                title={`Generate all ${videoCount > 0 ? (missingVideos.length || videoCount) : scenes.length} video scenes using Google Flow Veo 3.1 at ${flowResolution === '1080p' ? '1080p Upscaled' : '720p Fast'}`}
+                title={`Generate video scenes using ${videoEngine} at ${flowResolution}`}
               >
                 <Film className="h-4 w-4 text-purple-300" />
-                <span>Generate all videos with Flow ({videoCount > 0 ? (missingVideos.length || videoCount) : scenes.length})</span>
+                <span>Generate all videos with {videoEngine} ({videoCount > 0 ? (missingVideos.length || videoCount) : scenes.length})</span>
               </button>
               <div className="flex items-center ml-1 border-l border-purple-400/30 pl-1 pr-0.5">
                 <button
@@ -964,23 +993,27 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
           </span>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-white">Google Flow AI Video</span>
-              <span className="rounded bg-purple-500/20 px-1.5 py-0.5 text-[10px] font-bold text-purple-300 border border-purple-500/30">
+              <span className="text-xs font-semibold text-white">{isVids ? 'Google Vids AI Video' : 'Google Flow AI Video'}</span>
+              {!isVids && <span className="rounded bg-purple-500/20 px-1.5 py-0.5 text-[10px] font-bold text-purple-300 border border-purple-500/30">
                 {flowCredits?.tier || 'Flow'}
-              </span>
+              </span>}
               <span className="inline-flex items-center gap-1 rounded bg-black/50 px-2 py-0.5 text-xs text-purple-200 border border-white/10 font-medium">
                 <User className="h-3 w-3 text-purple-300" />
                 {flowCredits?.account || 'Account not synced'}
               </span>
             </div>
-            <p className="mt-0.5 text-[11px] text-gray-400">
+            {isVids ? <p className="mt-0.5 text-[11px] text-gray-400">Uses your Google Vids quota. Completed clips are imported into their scenes.</p> : <p className="mt-0.5 text-[11px] text-gray-400">
               {flowCredits?.source === 'flow' ? 'Last synced from Flow' : 'Estimated balance'}: <strong className="text-emerald-400 font-semibold">{flowCredits?.credits == null ? 'Not synced' : `${flowCredits.credits} credits`}</strong> · Costs depend on model and output settings · Quality: <strong className="text-purple-300">{flowResolution === '1080p' ? '1080p Upscaled' : '720p Fast'}</strong>
-            </p>
+            </p>}
+            {isVids && <label className="mt-1 flex items-center gap-1.5 text-xs text-gray-300">
+              <input type="checkbox" checked={vidsReference} disabled={locked} onChange={event => setVidsReference(event.target.checked)} />
+              Use scene image as reference
+            </label>}
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
+          {!isVids && <button
             type="button"
             onClick={() => void loadFlowCredits(true)}
             className="flex items-center gap-1 rounded-lg border border-white/10 bg-black/40 px-2.5 py-1.5 text-xs text-gray-300 hover:text-white hover:bg-white/5 transition"
@@ -988,7 +1021,7 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
           >
             <RefreshCw className="h-3 w-3" />
             Sync
-          </button>
+          </button>}
           <button
             type="button"
             onClick={() => setShowAccountModal(true)}
@@ -996,7 +1029,7 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
             title="Switch Google Account or update credits"
           >
             <RefreshCw className="h-3.5 w-3.5 text-purple-300" />
-            Switch Account
+            {isVids ? 'Connect Google Account' : 'Switch Account'}
           </button>
         </div>
       </div>
@@ -1011,7 +1044,7 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
         void refreshModelStatus(cfg.provider);
       }}
     />
-    <GenerationDisclosure title="Media settings" hint={imageProvider === 'google' ? `Images: Google Cloud (${cloudflareModelLabel}) / Videos: import MP4` : imageProvider === 'cloudflare' ? `Images: Cloudflare (${cloudflareModelLabel}) / Videos: import MP4` : "Images: local model / Videos: import MP4"} className="mb-5">
+    <GenerationDisclosure title="Media settings" hint={`${imageProvider === 'google' ? `Images: Google Cloud (${cloudflareModelLabel})` : imageProvider === 'cloudflare' ? `Images: Cloudflare (${cloudflareModelLabel})` : 'Images: local model'} / Videos: ${videoEngine}`} className="mb-5">
       <div className="flex flex-wrap items-center gap-4">
         <label className="text-xs text-gray-400">Quality <select aria-label="Image quality" value={preset} disabled={locked} onChange={event => setPreset(event.target.value as typeof preset)} className="ml-2 rounded-lg border border-border bg-bg px-3 py-2 text-white"><option value="fast">Fast</option><option value="standard">Standard</option><option value="high">High</option></select></label>
         <span role="status" className="text-xs text-gray-400">
@@ -1065,7 +1098,7 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
       </div>
       <div className="mt-4 space-y-3">
         {profile === 'shorts' && !script?.scenePlan && <p className="text-xs text-gray-400">For video scenes, run the Shorts - Images & Videos script and extract its scene prompts.</p>}
-        <p className="text-xs leading-relaxed text-gray-400">Image generation fills missing image scenes and keeps completed media. Create video clips externally using their scene prompts, then import the MP4 files. Videos follow narration timing and their audio is muted in the final edit.</p>
+        <p className="text-xs leading-relaxed text-gray-400">Generate scene videos here or import your own MP4 files. Videos follow narration timing and their audio is muted in the final edit.</p>
         <p className="text-xs text-gray-400">Import filenames: 001.png, 002.mp4, 003.png. Files are copied into this project. Maximum 250 MB per file.</p>
       </div>
     </GenerationDisclosure>
@@ -1145,7 +1178,7 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
                 <Loader2 className="h-9 w-9 animate-spin" />
                 <span className="text-sm font-medium">
                   {activeVideoIndex === index
-                    ? 'Generating Flow video…'
+                    ? `Generating ${videoEngine} video…`
                     : activeRefIndex === index
                     ? 'Generating LoRA reference frame…'
                     : 'Generating image…'}
@@ -1159,8 +1192,11 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
               scriptId={script!.id}
               sceneIndex={index}
               prompt={scene.videoPrompt || styleDnaPrompt}
-              duration={spokenSeconds !== undefined ? Math.min(10, Math.max(4, Math.round(spokenSeconds))) : 8}
+              duration={sceneVideoDuration(videoProvider, spokenSeconds, scene.duration)}
               aspect={profile === 'shorts' ? 'portrait' : 'landscape'}
+              provider={videoProvider}
+              workspaceFetch={fetch}
+              useReferenceImage={vidsReference}
               defaultResolution={flowResolution}
               voiceProvider={script?.autoPilotSettings?.voice?.provider || script?.voiceProvider || script?.generatedAudio?.[0]?.provider}
               disabled={locked}

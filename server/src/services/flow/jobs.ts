@@ -17,6 +17,7 @@ import {
 
 export type FlowJobState = 'queued' | 'running' | 'done' | 'error' | 'cancelled';
 export type FlowModel = 'veo-3.1-lite' | 'veo-3.1-fast' | 'veo-3.1-quality' | 'omni-flash';
+export type FlowVideoProvider = 'google-flow' | 'google-vids';
 
 export interface FlowJobSpec {
   scriptId: string;
@@ -29,9 +30,11 @@ export interface FlowJobSpec {
   dryRun?: boolean;
   referenceImagePath?: string;
   voiceProvider?: string;
+  provider?: FlowVideoProvider;
+  useReferenceImage?: boolean;
 }
 
-export function findReferenceImageForScene(scriptId: string, sceneIndex: number): string | undefined {
+export function findReferenceImageForScene(scriptId: string, sceneIndex: number, useOpeningFallback = true): string | undefined {
   if (!safeSegment(scriptId) || !Number.isInteger(sceneIndex) || sceneIndex < 0) return undefined;
   const dir = containedFile(generatedDir(), scriptId);
   if (!fs.existsSync(dir)) return undefined;
@@ -39,7 +42,7 @@ export function findReferenceImageForScene(scriptId: string, sceneIndex: number)
   const names = fs.readdirSync(dir).filter(name => /\.(png|jpe?g|webp)$/i.test(name) &&
     (name.startsWith('image-'+prefix+'-') || name.startsWith('ref-frame-'+prefix+'-') || name.startsWith('import_'+sceneIndex+'_')));
   const newest = names.map(name => containedFile(dir,name)).sort((a,b)=>fs.statSync(b).mtimeMs-fs.statSync(a).mtimeMs)[0];
-  return newest || (sceneIndex > 0 ? findReferenceImageForScene(scriptId,0) : undefined);
+  return newest || (useOpeningFallback && sceneIndex > 0 ? findReferenceImageForScene(scriptId,0) : undefined);
 }
 
 export type FlowJobModel = FlowModel;
@@ -234,7 +237,9 @@ function restoreJobs() {
       if (fs.existsSync(download) && fs.statSync(download).size > 8192) {
         job.state='done'; job.progress=100; job.result={downloadId:job.id,bytes:fs.statSync(download).size};
       } else {
-        job.state='error'; job.error='Local server restarted before this job completed. Check the provider submission before retrying.';
+        job.state='error';
+        const draft = job.provider === 'google-vids' && job.log.find(entry => entry.step === 'Google Vids draft created')?.detail;
+        job.error = `Local server restarted before this job completed. Check the provider submission before retrying.${draft ? ` Google Vids draft: ${draft}` : ''}`;
       }
       persistJob(job);
     }
@@ -242,7 +247,7 @@ function restoreJobs() {
   }
   loaded.add(scope());
 }
-export const flowJobsBusy = () => starting || [...jobs.values()].some(job => job.state === 'queued' || job.state === 'running');
+export const flowJobsBusy = () => starting || controllers.size > 0 || [...jobs.values()].some(job => job.state === 'queued' || job.state === 'running');
 export function flowJobStatus(id: string): FlowJob | undefined {
   restoreJobs();
   const job = jobs.get(id);
@@ -303,14 +308,22 @@ export async function startFlowJob(spec: FlowJobSpec, options: FlowProductionOpt
 }
 async function submitFlowJob(spec: FlowJobSpec, options: FlowProductionOptions): Promise<FlowJob> {
   const active = [...jobs.values()].some((job) => job.state === 'queued' || job.state === 'running');
-  if (active) throw new Error('A Flow job is already running. Wait or cancel it first (one profile = one writer).');
+  if (active || controllers.size > 0) throw new Error('A Google video job is already running or closing its browser.');
+  if (spec.provider != null && spec.provider !== 'google-flow' && spec.provider !== 'google-vids') {
+    throw new Error('Unsupported Google video provider.');
+  }
+  const isVids = spec.provider === 'google-vids';
+  if (isVids && ((spec.aspect !== undefined && spec.aspect !== 'portrait' && spec.aspect !== 'landscape') ||
+      (spec.resolution !== undefined && spec.resolution !== '720p' && spec.resolution !== '1080p'))) {
+    throw new Error('Choose landscape or portrait and 720p or 1080p for Google Vids.');
+  }
   let prompt = (spec.prompt || '').trim();
 
   // ONLY inject native Hindi lip-sync instructions when conversational/Flow-dialogue mode is explicitly active AND Google Flow is the selected voice engine:
   const scriptDoc = findScriptForFlow(spec.scriptId);
   const isFlowVoice = isFlowVoiceEngine(scriptDoc, spec);
   const isConv = Boolean(scriptDoc && (isConversationalVideoMode({ script: scriptDoc }) || scriptDoc.conversational === true || scriptDoc.isConversational === true));
-  const isConvFlow = Boolean(isFlowVoice && isConv);
+  const isConvFlow = Boolean(!isVids && isFlowVoice && isConv);
   if (isConvFlow && scriptDoc) {
     const scene = scriptDoc.scenePlan?.scenes?.[spec.sceneIndex] || scriptDoc.scenes?.[spec.sceneIndex];
     if (scene) {
@@ -331,8 +344,8 @@ async function submitFlowJob(spec: FlowJobSpec, options: FlowProductionOptions):
       }
     }
   }
-  prompt = cleanFlowPrompt(prompt, { stripLipSync: !(isConvFlow || options.nativePerformance) });
-  if (!isConvFlow && scriptDoc && prompt && !/no speaking|no talking|without speech|silent visual/i.test(prompt)) {
+  if (!isVids) prompt = cleanFlowPrompt(prompt, { stripLipSync: !(isConvFlow || options.nativePerformance) });
+  if (!isVids && !isConvFlow && scriptDoc && prompt && !/no speaking|no talking|without speech|silent visual/i.test(prompt)) {
     prompt = `${prompt.replace(/[.!?]+$/, '')}. Silent visual scene only, composed expressions with no speaking or mouth movement.`;
   }
   if (prompt.length < 10) throw new Error('Prompt is too short. Paste the full scene videoPrompt (80+ words ideal).');
@@ -340,26 +353,33 @@ async function submitFlowJob(spec: FlowJobSpec, options: FlowProductionOptions):
   if (!Number.isInteger(spec.sceneIndex) || spec.sceneIndex < 0) throw new Error('Invalid scene index.');
   if (!/^[a-zA-Z0-9_-]{1,100}$/.test(spec.scriptId)) throw new Error('Invalid script ID.');
 
-  const model: FlowModel = spec.model || 'veo-3.1-fast';
+  const model: FlowModel = isVids ? 'omni-flash' : spec.model || 'veo-3.1-fast';
   const aspect = spec.aspect || 'portrait';
-  const duration = Math.round(spec.duration || 8);
+  const duration = isVids ? spec.duration ?? 8 : Math.round(spec.duration || 8);
   const resolution: '720p' | '1080p' = spec.resolution === '1080p' ? '1080p' : '720p';
-  const comboError = validCombo(model, duration);
+  const comboError = isVids
+    ? (!Number.isInteger(duration) || duration < 3 || duration > 15 ? 'Google Vids supports 3–15 whole seconds per generated clip.' : null)
+    : validCombo(model, duration);
   if (comboError) throw new Error(comboError);
   const dryRun = spec.dryRun !== false; // default safe: prepare only, 0 credits
-  const cost = dryRun ? 0 : estimateFlowCost(model, duration);
+  const cost = dryRun || isVids ? 0 : estimateFlowCost(model, duration);
   if (spec.referenceImagePath && !fs.existsSync(spec.referenceImagePath)) throw new Error('Requested scene reference is missing.');
   const resolvedRef = spec.referenceImagePath && fs.existsSync(spec.referenceImagePath)
     ? spec.referenceImagePath
-    : findReferenceImageForScene(spec.scriptId, spec.sceneIndex);
+    : (!isVids || spec.useReferenceImage ? findReferenceImageForScene(spec.scriptId, spec.sceneIndex, !isVids) : undefined);
+  if (isVids && spec.useReferenceImage && !resolvedRef) {
+    throw new Error('Add an image to this scene before using a Google Vids reference.');
+  }
 
   if (resolvedRef) {
     const root = containedFile(generatedDir(),spec.scriptId);
     if (!fs.existsSync(root) || path.dirname(fs.realpathSync(resolvedRef)) !== fs.realpathSync(root) || !/\.(png|jpe?g|webp)$/i.test(resolvedRef)) throw new Error('Choose a generated reference belonging to this episode.');
   }
   const referenceHash = resolvedRef ? crypto.createHash('sha256').update(fs.readFileSync(resolvedRef)).digest('hex') : null;
+  const key = [workspaceKey(spec.scriptId), spec.sceneIndex, prompt, model, aspect, duration, resolution, referenceHash];
   const idempotencyKey = crypto.createHash('sha256')
-    .update(JSON.stringify([workspaceKey(spec.scriptId), spec.sceneIndex, prompt, model, aspect, duration, resolution, referenceHash])).digest('hex');
+    .update(JSON.stringify(isVids ? [...key, 'google-vids'] : key)).digest('hex');
+  const promptWrapped = isVids ? prompt : wrapPrompt(prompt, model, aspect, duration);
   const existing = flowJobsFor(spec.scriptId).find((job) => job.idempotencyKey === idempotencyKey && job.state === 'done' && job.result);
   if (existing) return existing; // idempotent retry returns the file, never re-bills
 
@@ -378,20 +398,20 @@ async function submitFlowJob(spec: FlowJobSpec, options: FlowProductionOptions):
       stage: 'Dry run: prompt prepared, 0 credits spent',
       progress: 100,
       log: [],
-      preview: { promptWrapped: wrapPrompt(prompt, model, aspect, duration), warnings: [] },
+      preview: { promptWrapped, warnings: [] },
     };
     jobs.set(job.id, job);
     return job;
   }
   if (!status.installed || !status.browsersInstalled) throw new Error(status.note);
   if (!status.profileReady) {
-    throw new Error('No Flow login in this profile yet. GET /api/flow/login-hint, sign in once (headed), then retry.');
+    throw new Error(isVids ? 'Sign in to the shared Google browser from Connect Google Account, close it, then retry Google Vids.' : 'No Flow login in this profile yet. GET /api/flow/login-hint, sign in once (headed), then retry.');
   }
   const budget = options.episodeBudget ?? status.creditBudgetPerEpisode;
   const history = flowJobsFor(spec.scriptId);
   if (history.some(job=>job.idempotencyKey===idempotencyKey && job.progress>=45 && job.state!=='done')) throw new Error('This take may already have been submitted. Reconcile its provider outcome before buying another.');
   const committed = history.filter(job=>!job.dryRun && (job.progress>=45 || job.state==='done')).reduce((sum,job)=>sum+job.cost,0);
-  if (committed + cost > budget) {
+  if (!isVids && committed + cost > budget) {
     throw new Error(`Episode budget exceeded: ${committed + cost} > ${budget} credits. Raise FLOW_CREDIT_BUDGET_PER_EPISODE or pick Lite/Fast.`);
   }
 
@@ -407,7 +427,7 @@ async function submitFlowJob(spec: FlowJobSpec, options: FlowProductionOptions):
     stage: 'Queued: waiting for browser worker',
     progress: 0,
     log: [],
-    preview: { promptWrapped: wrapPrompt(prompt, model, aspect, duration), warnings: [] },
+    preview: { promptWrapped, warnings: [] },
   };
   persistJob(job);
   jobs.set(job.id, job);
@@ -426,8 +446,12 @@ async function runLive(jobId: string, signal: AbortSignal): Promise<void> {
   job.stage = 'Launching persistent browser profile';
   job.progress = 3;
   job.updatedAt = new Date().toISOString();
+  const isVids = job.provider === 'google-vids';
+  const label = isVids ? 'Google Vids' : 'Flow';
   try {
-    const { runLiveGeneration } = await import('./worker.js');
+    const runLiveGeneration = isVids
+      ? (await import('./google-vids-worker.js')).runGoogleVidsGeneration
+      : (await import('./worker.js')).runLiveGeneration;
     const status = await flowStatus();
     const result = await runLiveGeneration({
       estimatedCreditCost: job.cost,
@@ -444,11 +468,11 @@ async function runLive(jobId: string, signal: AbortSignal): Promise<void> {
       onStage: (stage, progress) => {
         const current = jobs.get(jobId);
         if (!current) return;
-        const submitting = progress >= 45 && current.progress < 45;
+        const checkpoint = progress >= 45 && current.progress < 45 || isVids && progress >= 80 && current.progress < 80;
         current.stage = stage;
         current.progress = progress;
-        if (submitting) persistJob(current);
         current.updatedAt = new Date().toISOString();
+        if (checkpoint) persistJob(current);
       },
       logStep: (entry) => {
         const current = jobs.get(jobId);
@@ -460,7 +484,7 @@ async function runLive(jobId: string, signal: AbortSignal): Promise<void> {
     const current = jobs.get(jobId);
     if (!current) return;
     current.state = 'done';
-    current.stage = 'Downloaded from Flow — import into the scene to finish';
+    current.stage = `Downloaded from ${label} — import into the scene to finish`;
     current.progress = 100;
     current.result = { downloadId: current.id, bytes: result.bytes };
     current.updatedAt = new Date().toISOString();
@@ -474,7 +498,7 @@ async function runLive(jobId: string, signal: AbortSignal): Promise<void> {
       // Credits may already be spent (render started). Spend stays committed;
       // idempotent retry returns the file without re-billing once it exists.
       current.state = 'error';
-      current.stage = 'Flow generation failed — see error + step log';
+      current.stage = `${label} generation failed — see error + step log`;
       current.error = error instanceof Error ? error.message : String(error);
       current.overseerCode = (error as { overseerCode?: string }).overseerCode;
     }
@@ -489,10 +513,9 @@ export async function cancelFlowJob(id: string): Promise<FlowJob> {
   const job = flowJobStatus(id);
   if (!job) throw new Error('Flow job not found.');
   controllers.get(id)?.abort();
-  controllers.delete(id);
   if (job.state === 'queued' || job.state === 'running') {
     job.state = 'cancelled';
-    job.stage = 'Cancelled by user. No further credits will be spent.';
+    job.stage = 'Cancelled. A submitted provider generation may still use quota.';
     persistJob(job);
   }
   job.updatedAt = new Date().toISOString();
