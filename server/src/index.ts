@@ -1,13 +1,6 @@
-import dotenv from 'dotenv';
-import path from 'path';
-import { fileURLToPath } from 'url';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-dotenv.config();
-dotenv.config({ path: path.resolve(__dirname, '../.env') });
-dotenv.config({ path: path.resolve(__dirname, '../../server/.env') });
-dotenv.config({ path: path.resolve(process.cwd(), 'server/.env') });
+import { studioRoot } from './startup-environment.js';
+import fs from 'node:fs';
+import path from 'node:path';
 import express from 'express';
 import cors from 'cors';
 import { healthRouter } from './routes/health.js';
@@ -42,11 +35,19 @@ import { flowMusicRouter } from './routes/flow-music.js';
 import { blenderRouter } from './routes/blender.js';
 
 const app = express();
+const production = process.env.NODE_ENV === 'production';
+const clientDist = path.join(studioRoot, 'dist');
+const clientIndex = path.join(clientDist, 'index.html');
+const PORT = Number(process.env.PORT || '3001');
+const HOST = process.env.HOST || '127.0.0.1';
+
+if (process.platform !== 'darwin') throw new Error(`MacTube Studio requires macOS (detected ${process.platform}).`);
+if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) throw new Error('PORT must be an integer from 1 to 65535.');
+if (production && !fs.existsSync(clientIndex)) throw new Error('The built frontend is missing. Run npm run build:all before starting the studio.');
+
 try { initializeTopicNotes(); } catch (error) { if (error instanceof StoreCorruptionError) console.error(error.message); else throw error; }
 editingConfig();
 acquireSchedulerLock();
-const PORT = parseInt(process.env.PORT || '3001', 10);
-const HOST = process.env.HOST || '127.0.0.1';
 
 app.disable('x-powered-by');
 app.use((req, res, next) => {
@@ -91,16 +92,44 @@ app.use('/api/youtube', youtubeRouter);
 app.use('/api/facebook', facebookRouter);
 app.use('/api/instagram', instagramRouter);
 
+if (production) {
+  app.use('/assets', express.static(path.join(clientDist, 'assets'), { immutable: true, maxAge: '1y', index: false }));
+  app.get('/', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(clientIndex);
+  });
+  app.use(express.static(clientDist, { index: false }));
+}
+
 app.use((_req, res) => {
   res.status(404).json({ error: 'Not found' });
 });
 
 app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  if (res.headersSent) { _next(err); return; }
   if (err instanceof StoreCorruptionError) { res.status(409).json({ error: err.message, code: err.code }); return; }
+  const status = 'status' in err ? err.status : undefined;
+  if (status === 400 || status === 413 || status === 415) {
+    const message = status === 400 ? 'Invalid request body' : status === 413 ? 'Request body is too large' : 'Unsupported request body encoding';
+    res.status(status).json({ error: message });
+    return;
+  }
   console.error('Unhandled error:', err);
   res.status(500).json({ error: 'Internal server error' });
 });
 
-app.listen(PORT, HOST, () => {
-  console.log(`Server running on http://localhost:${PORT}`);
+const server = app.listen(PORT, HOST, () => {
+  console.log(`Studio listening on ${HOST}:${PORT}`);
 });
+server.on('error', (error: NodeJS.ErrnoException) => {
+  console.error(error.code === 'EADDRINUSE' ? `Port ${PORT} is already in use. Stop the other studio or set a different PORT.` : error.message);
+  process.exitCode = 1;
+});
+
+function shutdown() {
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 10_000).unref();
+}
+
+process.once('SIGINT', shutdown);
+process.once('SIGTERM', shutdown);

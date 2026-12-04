@@ -131,11 +131,15 @@ try {
   await page.setViewport({ width: 1440, height: 1050 });
   await page.evaluateOnNewDocument(() => localStorage.setItem('tubeflow:v1', JSON.stringify({ channelId: 'default', section: 'shorts', tab: 'preview', selectedScriptId: 'autopilot-test' })));
   await page.goto(`http://127.0.0.1:${server.address().port}`, { waitUntil: 'networkidle0' });
-  const click = text => page.evaluate(text => {
-    const button = [...document.querySelectorAll('button')].find(button => button.textContent.trim() === text);
-    if (!button) throw new Error(`Missing button: ${text}`);
-    button.click();
-  }, text);
+  const click = async text => {
+    const handle = await page.waitForFunction(label => [...document.querySelectorAll('button')]
+      .find(button => button.textContent.trim() === label && !button.disabled && button.getClientRects().length), { timeout: 5000 }, text);
+    try {
+      await handle.evaluate(button => button.click());
+    } finally {
+      await handle.dispose();
+    }
+  };
   await click('Run Auto-Pilot');
   await page.waitForSelector('#run-topic');
   assert.equal(await page.$eval('#run-topic', input => input.required), false);

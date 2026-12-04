@@ -3975,6 +3975,7 @@ export function decideTemplateMotionGraphics(
   const profileKey = kit.key;
   const templates = getProfileFixedTemplates(profileKey);
   const hookTemplate = getProfileHookTemplate(profileKey);
+  const isHindi = scenes.some(scene => /[\u0900-\u097F]/.test(scene.narration));
 
   const graphics: DynamicMotionGraphicData[] = [];
   let lastChosenTemplate = '';
@@ -3984,8 +3985,6 @@ export function decideTemplateMotionGraphics(
     const sIdx = scene.sceneIndex ?? i;
     const narration = scene.narration || '';
     const combined = `${narration} ${scene.visualPrompt || ''}`.toLowerCase();
-
-    const isHindi = scenes.some((s) => /[\u0900-\u097F]/.test(s.narration));
 
     // Hints written back by a previous director/reviewer pass are stale output of an
     // earlier decision — ignore them so every orchestration decides fresh from content.
@@ -4066,11 +4065,6 @@ export function decideTemplateMotionGraphics(
       }
     }
 
-    // Breathing room: keep roughly one third of later scenes clean so footage can speak
-    if (!plannedMotion && scenes.length >= 4 && i % 3 === 2) {
-      continue;
-    }
-
     const derivedLabel = deriveShortLabel(narration);
     let title = scene.title || plannedMotion?.title || derivedLabel || '';
     let detail = scene.detail || plannedMotion?.detail || '';
@@ -4078,6 +4072,7 @@ export function decideTemplateMotionGraphics(
 
     const hasWord = (pattern: RegExp) => pattern.test(narration);
     let chosenTemplateId = (plannedMotion?.templateId || plannedMotion?.type) || selectedTemplate.id;
+    let hasEditorialCue = true;
 
     if (plannedMotion?.templateId || plannedMotion?.type) {
       chosenTemplateId = plannedMotion.templateId || plannedMotion.type;
@@ -4254,8 +4249,13 @@ export function decideTemplateMotionGraphics(
         detail = isHindi ? 'अचूक संधान स्थिति' : 'Telemetry Acquired';
         badge = isHindi ? 'अचूक लक्ष्य' : 'LOCK-ON';
         chosenTemplateId = 'sniper_lock';
+      } else {
+        hasEditorialCue = false;
       }
     }
+
+    // Leave room for the footage when this would be a generic rotated overlay.
+    if (!hasEditorialCue && !plannedMotion && scenes.length >= 4 && i % 3 === 2) continue;
 
     // Avoid hammering the same template on consecutive scenes — swap in a rotation alternative
     if (chosenTemplateId === lastChosenTemplate) {

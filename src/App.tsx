@@ -1,5 +1,5 @@
 import { isImageOnlyShorts } from '@tubeflow/editing-contracts';
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { lazy, Suspense, useState, useMemo, useEffect, useRef } from 'react';
 import {
   Zap,
   Clapperboard,
@@ -24,22 +24,10 @@ import {
 } from 'lucide-react';
 import { createWorkspaceFetch, DEFAULT_ACCOUNT, WorkspaceApiContext } from './services/workspaceApi';
 import type { Section, Tab, Channel, Script, PipelineStep, GeneratedAudio } from './data';
-import { MoviesTab } from './components/movies/MoviesTab';
 import { PlaceholderPage } from './components/PlaceholderPage';
-import { ProfilePage } from './components/profile/ProfilePage';
-import { YouTubeStudioDashboard } from './components/dashboard/YouTubeStudioDashboard';
 import { ScriptsTab } from './components/scripts/ScriptsTab';
 import { NewScriptModal } from './components/scripts/NewScriptModal';
 import { ScriptRunModal } from './components/scripts/ScriptRunModal';
-import { PreviewTab } from './components/preview/PreviewTab';
-import { AssetsTab } from './components/assets/AssetsTab';
-import { GenerationTab } from './components/generation/GenerationTab';
-import { GoogleFlowMusicContent } from './components/generation/GoogleFlowMusicContent';
-import { EditingWorkspace } from './components/editor/EditingWorkspace';
-import { ArtifactsTab } from './components/artifacts/ArtifactsTab';
-import { SetupTab } from './components/setup/SetupTab';
-import { ExportHubTab } from './components/export/ExportHubTab';
-import { OpenSourceTemplatesGallery } from './components/profile/OpenSourceTemplatesGallery';
 import { Header } from './components/layout/Header';
 import { ChannelSwitcher } from './components/layout/ChannelSwitcher';
 import { incompleteResponse, placeholderResponse } from '../server/src/services/generation-status';
@@ -54,6 +42,18 @@ import { editingRequest, type EditingPayload } from './services/editingApi';
 import { AutoPilotSettingsSchema, autoPilotSettingsForNewRun, isAncientDharmaShorts, narrationOptions, type AutoPilotSettings } from '../server/src/services/autopilot-settings';
 import { videoProviderLabels } from '../server/src/services/video-providers';
 import { executeSupervisedStage, runPreflightSupervision } from './services/supervisor';
+
+const MoviesTab = lazy(() => import('./components/movies/MoviesTab').then(module => ({ default: module.MoviesTab })));
+const ProfilePage = lazy(() => import('./components/profile/ProfilePage').then(module => ({ default: module.ProfilePage })));
+const YouTubeStudioDashboard = lazy(() => import('./components/dashboard/YouTubeStudioDashboard').then(module => ({ default: module.YouTubeStudioDashboard })));
+const PreviewTab = lazy(() => import('./components/preview/PreviewTab').then(module => ({ default: module.PreviewTab })));
+const AssetsTab = lazy(() => import('./components/assets/AssetsTab').then(module => ({ default: module.AssetsTab })));
+const GenerationTab = lazy(() => import('./components/generation/GenerationTab').then(module => ({ default: module.GenerationTab })));
+const EditingWorkspace = lazy(() => import('./components/editor/EditingWorkspace').then(module => ({ default: module.EditingWorkspace })));
+const ArtifactsTab = lazy(() => import('./components/artifacts/ArtifactsTab').then(module => ({ default: module.ArtifactsTab })));
+const SetupTab = lazy(() => import('./components/setup/SetupTab').then(module => ({ default: module.SetupTab })));
+const ExportHubTab = lazy(() => import('./components/export/ExportHubTab').then(module => ({ default: module.ExportHubTab })));
+const OpenSourceTemplatesGallery = lazy(() => import('./components/profile/OpenSourceTemplatesGallery').then(module => ({ default: module.OpenSourceTemplatesGallery })));
 
 const DYNAMIC_SCENE_MOTIONS = ['zoom-in', 'pan-right', 'zoom-out', 'pan-left', 'drift-in', 'pan-up', 'drift-out'] as const;
 
@@ -827,7 +827,7 @@ export default function App() {
     const originalInstructions = instructions;
     const imageEngine = { google: 'Google Cloud', cloudflare: 'Cloudflare', local: 'Local image model' }[runSettings.media.imageProvider];
     const videoProvider = runSettings.media.videoProvider;
-    const isVids = videoProvider === 'google-vids';
+    const usesWebVideo = videoProvider !== 'google-flow';
     const videoEngine = videoProviderLabels[videoProvider];
     if (runSettings.voice.language !== 'auto') instructions += `\nNarration language selected for this run: ${runSettings.voice.language === 'hi' ? 'Hindi / Hinglish' : 'English'}. Write all spoken narration in this language.`;
     setSelectedScriptId(scriptId);
@@ -1273,7 +1273,7 @@ export default function App() {
               throw new Error(`Scene ${i + 1} image generation failed: ${errText.slice(0, 250)}`);
             }
           }
-          if (!savedAsset && (!needsVideo || !isVids || runSettings.media.vidsUseReference)) await generateKeyframe();
+          if (!savedAsset && (!needsVideo || !usesWebVideo || runSettings.media.vidsUseReference)) await generateKeyframe();
 
           // If this scene is a video scene (mediaType === 'video' or in mixed section):
           const isVideoScene = flowAvailableThisRun && isPlannedVideo;
@@ -1291,7 +1291,7 @@ export default function App() {
                 const videoPrompt = (scenesToRender[i] as any).videoPrompt || scenePrompt;
                 const aspect = section === 'shorts' ? 'portrait' : 'landscape';
                 let videoImported = false;
-                const MAX_VIDEO_ATTEMPTS = isVids ? 1 : 2;
+                const MAX_VIDEO_ATTEMPTS = usesWebVideo ? 1 : 2;
 
                 for (let videoAttempt = 1; videoAttempt <= MAX_VIDEO_ATTEMPTS && !videoImported; videoAttempt++) {
                   if (videoAttempt > 1) {
@@ -1314,11 +1314,11 @@ export default function App() {
                       sceneIndex: i,
                       prompt: videoPrompt,
                       provider: videoProvider,
-                      useReferenceImage: isVids && runSettings.media.vidsUseReference,
+                      useReferenceImage: usesWebVideo && runSettings.media.vidsUseReference,
                       model: 'veo-3.1-fast',
                       aspect,
                       duration: runSettings.media.flowDuration,
-                      resolution: runSettings.media.flowResolution,
+                      resolution: videoProvider === 'google-gemini' ? '720p' : runSettings.media.flowResolution,
                       dryRun: false,
                       voiceProvider: runSettings.voice.provider,
                     }),
@@ -1364,11 +1364,14 @@ export default function App() {
                         }
                       }
                     } else if (jobResult.state === 'error') {
+                      if (jobResult.overseerCode === 'ACCOUNTS_UNAVAILABLE') {
+                        throw Object.assign(new Error(jobResult.error || 'Choose an available Google video account, then resume.'), { code: 'ACCOUNTS_UNAVAILABLE' });
+                      }
                       const isAuth = jobResult.overseerCode === 'AUTH_EXPIRED' || /auth-expired|login required|signed out|needs Google sign-in|needs access|has access to AI video/i.test(jobResult.error || '');
                       const isPolicy = jobResult.overseerCode === 'POLICY_VIOLATION' || /policy|violate|violat|offensive|prohibited/i.test(jobResult.error || '');
-                      if (isVids && (videoOnly || !runSettings.media.allowImageFallback)) throw new Error(jobResult.error || `Scene ${i + 1}: ${videoEngine} could not generate the video.`);
-                      const vidsUnavailable = isVids && /quota|(?:reached|exceeded).*(?:limit)|image-use acknowledgement/i.test(jobResult.error || '');
-                      if (isAuth || vidsUnavailable) {
+                      if (usesWebVideo && (videoOnly || !runSettings.media.allowImageFallback)) throw new Error(jobResult.error || `Scene ${i + 1}: ${videoEngine} could not generate the video.`);
+                      const providerUnavailable = usesWebVideo && /quota|(?:reached|exceeded).*(?:limit)|image-use acknowledgement/i.test(jobResult.error || '');
+                      if (isAuth || providerUnavailable) {
                         if (videoOnly) throw new Error(`Video-only mode: ${videoEngine} login expired (Scene ${i + 1}). Reconnect the account and resume.`);
                         flowAvailableThisRun = false;
                         addAutoPilotLog('generate_images', `${videoEngine} is unavailable. ${jobResult.error || 'Check the Google sign-in.'} Using still images for subsequent scenes.`, 'warn');
@@ -1385,8 +1388,8 @@ export default function App() {
                   } else {
                     const errJson = await flowJobRes.json().catch(() => ({}));
                     const errMsg = errJson.error || `${videoEngine} job failed to start (${flowJobRes.status})`;
-                    if (isVids && (videoOnly || !runSettings.media.allowImageFallback)) throw new Error(errMsg);
-                    if (!isVids && /already running/i.test(errMsg)) {
+                    if (usesWebVideo && (videoOnly || !runSettings.media.allowImageFallback)) throw new Error(errMsg);
+                    if (!usesWebVideo && /already running/i.test(errMsg)) {
                       addAutoPilotLog('generate_images', `Scene ${i + 1}: Waiting for in-flight Flow job to finish...`, 'info');
                       for (let poll = 0; poll < 45 && !videoImported; poll++) {
                         await new Promise((r) => setTimeout(r, 4000));
@@ -1440,6 +1443,7 @@ export default function App() {
                 if (activeVideoJobId) void fetch(`/api/flow/jobs/${activeVideoJobId}/cancel`, { method: 'POST' }).catch(() => {});
                 throw videoErr;
               }
+              if (videoErr instanceof Error && 'code' in videoErr && videoErr.code === 'ACCOUNTS_UNAVAILABLE') throw videoErr;
               if (videoOnly || !runSettings.media.allowImageFallback) throw videoErr instanceof Error ? videoErr : new Error(String(videoErr));
               const isAuth = /auth-expired|login required|signed out/i.test(videoErr instanceof Error ? videoErr.message : '');
               if (isAuth) {
@@ -1455,7 +1459,7 @@ export default function App() {
           if (isPlannedVideo && !hasSavedVideo && (videoOnly || !runSettings.media.allowImageFallback)) {
             throw new Error(`${videoEngine} did not produce the required clip for scene ${i + 1}. Check the generation error before resuming.`);
           }
-          if (isVideoScene && isVids && !hasSavedVideo && !savedAsset && !runSettings.media.vidsUseReference) await generateKeyframe();
+          if (isVideoScene && usesWebVideo && !hasSavedVideo && !savedAsset && !runSettings.media.vidsUseReference) await generateKeyframe();
         }
 
         // Reconcile scene plan media types with actual generated assets to prevent compositor validation mismatch
@@ -2426,6 +2430,8 @@ export default function App() {
 
         <main key={scopeKey} className="thin-scrollbar flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-[1440px] px-5 py-6 sm:px-7">
+          <ErrorBoundary key={sidebar}>
+          <Suspense fallback={<p role="status" className="py-8 text-center text-sm text-muted">Loading workspace…</p>}>
             {sidebar === 'dashboard' ? (
               <YouTubeStudioDashboard
                 accounts={accounts}
@@ -2510,7 +2516,7 @@ export default function App() {
                   ))}
                 </div>
 
-                <ErrorBoundary fallbackLabel={`${tab.toUpperCase()} Tab Error`}>
+                <ErrorBoundary key={tab} fallbackLabel={`${tab.toUpperCase()} Tab Error`}>
                   {tab === 'scripts' && (
                     <ScriptsTab
                       scripts={scopeScripts}
@@ -2570,6 +2576,8 @@ export default function App() {
                 </ErrorBoundary>
               </div>
             )}
+          </Suspense>
+          </ErrorBoundary>
           </div>
         </main>
       </div>

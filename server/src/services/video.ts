@@ -23,7 +23,14 @@ if (!fs.existsSync(workspaceOutputDir())) {
 }
 
 
-ffmpeg.setFfmpegPath('ffmpeg');
+const ffmpegBin =
+  (process.env.FFMPEG_PATH && fs.existsSync(process.env.FFMPEG_PATH) && process.env.FFMPEG_PATH) ||
+  (fs.existsSync('/opt/homebrew/bin/ffmpeg') ? '/opt/homebrew/bin/ffmpeg' : 'ffmpeg');
+const ffprobeBin =
+  (process.env.FFPROBE_PATH && fs.existsSync(process.env.FFPROBE_PATH) && process.env.FFPROBE_PATH) ||
+  (fs.existsSync('/opt/homebrew/bin/ffprobe') ? '/opt/homebrew/bin/ffprobe' : 'ffprobe');
+ffmpeg.setFfmpegPath(ffmpegBin);
+ffmpeg.setFfprobePath(ffprobeBin);
 
 let hasNvencCache: boolean | null = null;
 export async function canUseNvenc(): Promise<boolean> {

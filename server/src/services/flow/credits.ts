@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { flowProfileDir } from './profile.js';
+import { googleVideoProfileDir } from './account-profiles.js';
 
 export interface FlowCreditsState {
   credits: number | null;
@@ -14,15 +14,15 @@ export interface FlowCreditsState {
   syncError?: string;
 }
 
-function creditsFilePath(): string {
-  const dir = path.dirname(flowProfileDir());
+function creditsFilePath(id?: string): string {
+  const dir = path.dirname(googleVideoProfileDir(id));
   fs.mkdirSync(dir, { recursive: true });
   return path.join(dir, 'credits.json');
 }
 
-export function getFlowCreditsInfo(): FlowCreditsState {
+export function getFlowCreditsInfo(id?: string): FlowCreditsState {
   let saved: Partial<FlowCreditsState> = {};
-  try { saved = JSON.parse(fs.readFileSync(creditsFilePath(), 'utf8')); } catch { /* Unknown is preferable to an invented balance. */ }
+  try { saved = JSON.parse(fs.readFileSync(creditsFilePath(id), 'utf8')); } catch { /* Unknown is preferable to an invented balance. */ }
   const valid = typeof saved.credits === 'number' && Number.isFinite(saved.credits) && saved.credits >= 0;
   const source = ['flow', 'manual', 'estimate', 'unknown'].includes(saved.source || '') ? saved.source! : 'unknown';
   // Legacy balances were hardcoded or zeroed by generic UI warnings. They
@@ -41,10 +41,10 @@ export function getFlowCreditsInfo(): FlowCreditsState {
   };
 }
 
-export function updateFlowCredits(credits?: number, meta?: { account?: string; tier?: string; costPerVideo?: number; source?: FlowCreditsState['source'] }): FlowCreditsState {
+export function updateFlowCredits(credits?: number, meta?: { account?: string; tier?: string; costPerVideo?: number; source?: FlowCreditsState['source'] }, id?: string): FlowCreditsState {
   if (credits !== undefined && (!Number.isFinite(credits) || credits < 0)) throw new Error('Credits must be a nonnegative number.');
   if (meta?.costPerVideo !== undefined && (!Number.isFinite(meta.costPerVideo) || meta.costPerVideo <= 0)) throw new Error('Estimated credit cost must be positive.');
-  const current = getFlowCreditsInfo();
+  const current = getFlowCreditsInfo(id);
   const switched = !!meta?.account && meta.account !== current.account;
   const updated = {
     credits: credits ?? (switched ? null : current.credits),
@@ -54,7 +54,7 @@ export function updateFlowCredits(credits?: number, meta?: { account?: string; t
     costPerVideo: meta?.costPerVideo ?? current.costPerVideo,
     source: meta?.source || (credits !== undefined ? 'manual' : switched ? 'unknown' : current.source),
   };
-  const file = creditsFilePath(), temp = `${file}.${process.pid}.tmp`;
+  const file = creditsFilePath(id), temp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(temp, JSON.stringify(updated, null, 2), 'utf8');
   try {
     fs.renameSync(temp, file);
@@ -62,17 +62,17 @@ export function updateFlowCredits(credits?: number, meta?: { account?: string; t
     fs.writeFileSync(file, JSON.stringify(updated, null, 2), 'utf8');
     try { fs.unlinkSync(temp); } catch {}
   }
-  return getFlowCreditsInfo();
+  return getFlowCreditsInfo(id);
 }
 
-export function deductFlowCredits(amount: number): FlowCreditsState {
-  const current = getFlowCreditsInfo();
+export function deductFlowCredits(amount: number, id?: string): FlowCreditsState {
+  const current = getFlowCreditsInfo(id);
   if (current.credits === null) return current;
-  return updateFlowCredits(Math.max(0, current.credits - amount), { source: 'estimate' });
+  return updateFlowCredits(Math.max(0, current.credits - amount), { source: 'estimate' }, id);
 }
 
-export function resetFlowCredits(clearAccount = true): FlowCreditsState {
-  const current = getFlowCreditsInfo();
+export function resetFlowCredits(clearAccount = true, id?: string): FlowCreditsState {
+  const current = getFlowCreditsInfo(id);
   const updated: FlowCreditsState = {
     credits: null,
     lastSync: null,
@@ -83,7 +83,7 @@ export function resetFlowCredits(clearAccount = true): FlowCreditsState {
     status: 'unknown',
     source: 'unknown',
   };
-  const file = creditsFilePath(), temp = `${file}.${process.pid}.tmp`;
+  const file = creditsFilePath(id), temp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(temp, JSON.stringify(updated, null, 2), 'utf8');
   try {
     fs.renameSync(temp, file);
@@ -91,5 +91,5 @@ export function resetFlowCredits(clearAccount = true): FlowCreditsState {
     fs.writeFileSync(file, JSON.stringify(updated, null, 2), 'utf8');
     try { fs.unlinkSync(temp); } catch {}
   }
-  return getFlowCreditsInfo();
+  return getFlowCreditsInfo(id);
 }

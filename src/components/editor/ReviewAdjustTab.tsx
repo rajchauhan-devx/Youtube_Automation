@@ -4,6 +4,7 @@ import { mediaScenes } from '../../../server/src/services/shorts-media';
 import { SceneVideo } from './SceneVideo';
 import { AutoEditPanel } from './AutoEditPanel';
 import { LocalMusicGenerator } from './LocalMusicGenerator';
+import { FreeToUseMusicPicker, type MusicTrackOption } from './FreeToUseMusicPicker';
 import { PresenterPanel, PresenterPreview, type PresenterAvatar } from './PresenterPanel';
 import { defaultPresenter, presenterCaptionLayout, type PresenterSettings } from '../../../server/src/services/presenter-settings';
 import { editingPreset, type EditingSettings } from '../../../server/src/services/auto-edit';
@@ -114,7 +115,7 @@ export function ReviewAdjustTab({
   const [colorGrade, setColorGrade] = useState('auto');
   const [enableVignette, setEnableVignette] = useState(true);
   const enableSfx = false;
-  const [availableTracks, setAvailableTracks] = useState<{ id: string; name: string; mood: string }[]>([]);
+  const [availableTracks, setAvailableTracks] = useState<MusicTrackOption[]>([]);
 
   const playIntervalRef = useRef<number | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -986,6 +987,17 @@ export function ReviewAdjustTab({
                   ))}
                 </select>
                 {!['auto', 'none'].includes(bgmTrack) && <audio aria-label="Local music preview" controls preload="none" src={`/api/accounts/${account.id}/profiles/${profile}/render/music/local/${encodeURIComponent(bgmTrack)}`} className="mt-2 w-full" />}
+                <div className="mt-2">
+                  <FreeToUseMusicPicker
+                    disabled={rendering || editingBusy || musicBusy}
+                    selectedTrack={availableTracks.find((t) => t.id === bgmTrack)}
+                    onSelectTrack={(track, allTracks) => {
+                      if (allTracks.length > 0) setAvailableTracks(allTracks);
+                      setBgmTrack(track.id);
+                      void saveMusic(track.id, bgmVolume);
+                    }}
+                  />
+                </div>
               </Field>}
 
               {bgmTrack !== 'none' && (

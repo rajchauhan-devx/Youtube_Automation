@@ -313,7 +313,9 @@ export function AutoPilotSettingsPanel({
   const isChest = presenterValue.crop.x === 32 && presenterValue.crop.y === 2 && presenterValue.crop.width === 40 && presenterValue.crop.height === 67;
   const isTight = Boolean(tight && Math.abs(presenterValue.crop.x - tight.x) < 1 && Math.abs(presenterValue.crop.width - tight.width) < 1 && Math.abs(presenterValue.crop.height - tight.height) < 1);
   const presenterFramingMode = isTight ? 'tight' : isFull ? 'full' : isChest ? 'chest' : 'custom';
-  const isVids = value.media.videoProvider === 'google-vids';
+  const provider = value.media.videoProvider;
+  const isGemini = provider === 'google-gemini';
+  const usesWebVideo = provider !== 'google-flow';
 
   return (
     <div className="space-y-3" aria-label="Auto-Pilot production settings">
@@ -366,15 +368,15 @@ export function AutoPilotSettingsPanel({
         {value.media.flowEnabled && (
           <>
             <div className="grid gap-3 sm:grid-cols-2">
-              <Select
+              {!isGemini && <Select
                 label="Video quality"
                 value={value.media.flowResolution}
                 choices={[
-                  ['720p', isVids ? '720p' : '720p · Fast'],
-                  ['1080p', isVids ? '1080p' : '1080p · Upscaled'],
+                  ['720p', usesWebVideo ? '720p' : '720p · Fast'],
+                  ['1080p', usesWebVideo ? '1080p' : '1080p · Upscaled'],
                 ]}
                 onChange={flowResolution => patch('media', { flowResolution: flowResolution as '720p' | '1080p' })}
-              />
+              />}
               <Select
                 label="Video clip duration"
                 value={value.media.flowDuration}
@@ -386,8 +388,8 @@ export function AutoPilotSettingsPanel({
                 onChange={duration => patch('media', { flowDuration: Number(duration) as 4 | 6 | 8 })}
               />
             </div>
-            <p className="text-xs text-muted">{isVids ? 'Google Vids uses the AI video quota on your connected Google account.' : 'Google Flow uses Veo 3.1 Fast and draws from your Flow credits.'}</p>
-            {isVids && <Toggle label="Use scene images as Google Vids references" checked={value.media.vidsUseReference} onChange={vidsUseReference => patch('media', { vidsUseReference })} />}
+            <p className="text-xs text-muted">{usesWebVideo ? `${videoProviderLabels[provider]} uses the video allowance on your connected Google account.` : 'Google Flow draws from your Flow credits.'}</p>
+            {usesWebVideo && <Toggle label={`Use scene images as ${videoProviderLabels[provider]} references`} checked={value.media.vidsUseReference} onChange={vidsUseReference => patch('media', { vidsUseReference })} />}
             <Toggle label="Use still images if video generation fails" checked={value.media.allowImageFallback} onChange={allowImageFallback => patch('media', { allowImageFallback })} disabled={value.media.videoOnly} />
           </>
         )}

@@ -157,6 +157,7 @@ export function YouTubeExportTab({
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
   // Upload State
+  const [musicTracks, setMusicTracks] = useState<{ id: string; name: string; attribution?: string }[]>([]);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadStage, setUploadStage] = useState('');
@@ -239,6 +240,13 @@ export function YouTubeExportTab({
 
   useEffect(() => {
     refreshYouTubeStatus();
+    const controller = new AbortController();
+    fetch('/api/render/music-tracks', { signal: controller.signal })
+      .then((r) => r.json())
+      .then((d) => {
+        if (!controller.signal.aborted && Array.isArray(d?.tracks)) setMusicTracks(d.tracks);
+      })
+      .catch(() => {});
 
     // Listen for OAuth popup success message
     function handleOAuthMessage(e: MessageEvent) {
@@ -247,8 +255,18 @@ export function YouTubeExportTab({
       }
     }
     window.addEventListener('message', handleOAuthMessage);
-    return () => { window.removeEventListener('message', handleOAuthMessage); if (oauthTimer.current) clearInterval(oauthTimer.current); };
+    return () => { controller.abort(); window.removeEventListener('message', handleOAuthMessage); if (oauthTimer.current) clearInterval(oauthTimer.current); };
   }, []);
+
+  const activeBgmTrack = musicTracks.find((t) => t.id === script?.timelineConfig?.bgmTrack);
+
+  function withMusicAttribution(rawDesc: string): string {
+    const attr = activeBgmTrack?.attribution?.trim();
+    if (!attr) return rawDesc;
+    const trimmed = rawDesc.trim();
+    if (trimmed.toLowerCase().includes('freetouse.com')) return rawDesc;
+    return trimmed ? `${trimmed}\n\n${attr}` : attr;
+  }
 
   // Sync state to script prop
   function persistExportData(patch: Partial<NonNullable<typeof script>['youtubeExport']>) {
@@ -373,8 +391,9 @@ export function YouTubeExportTab({
       }
 
       if (data.description) {
-        setDescription(data.description);
-        persistExportData({ description: data.description });
+        const nextDesc = withMusicAttribution(data.description);
+        setDescription(nextDesc);
+        persistExportData({ description: nextDesc });
       }
 
       if (data.tags && data.tags.length > 0) {
@@ -476,9 +495,10 @@ export function YouTubeExportTab({
       const finalTitle = isShort && !/#shorts\b/i.test(title)
         ? (title.length > 92 ? `${title.slice(0, 92).trim()} #Shorts` : `${title.trim()} #Shorts`)
         : title;
-      const finalDescription = isShort && !/#shorts\b/i.test(description)
-        ? (description ? `${description.trim()}\n\n#Shorts` : '#Shorts')
-        : description;
+      const descWithCredit = withMusicAttribution(description);
+      const finalDescription = isShort && !/#shorts\b/i.test(descWithCredit)
+        ? (descWithCredit ? `${descWithCredit.trim()}\n\n#Shorts` : '#Shorts')
+        : descWithCredit;
       let finalTags = parsedTags;
       if (isShort && !finalTags.some((t) => /^#?shorts$/i.test(t))) {
         finalTags = ['Shorts', ...finalTags];
@@ -915,6 +935,26 @@ export function YouTubeExportTab({
                 placeholder="Include key hook, brief synopsis, timestamps, and hashtags like #shorts #history..."
                 className="w-full rounded-lg border border-border bg-bg p-3 text-xs leading-relaxed text-white outline-none focus:border-accent font-sans"
               />
+              {activeBgmTrack?.attribution && (
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] text-emerald-300">
+                  <span>
+                    Free To Use credit for <strong>{activeBgmTrack.name}</strong> is auto-added on upload.
+                  </span>
+                  {!description.toLowerCase().includes('freetouse.com') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextDesc = withMusicAttribution(description);
+                        setDescription(nextDesc);
+                        persistExportData({ description: nextDesc });
+                      }}
+                      className="rounded border border-emerald-400/40 px-2 py-0.5 font-medium text-emerald-200 hover:bg-emerald-500/20"
+                    >
+                      Insert Credit Now
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Tags Input */}

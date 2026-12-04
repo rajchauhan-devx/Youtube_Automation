@@ -2,9 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { cleanFlowPrompt, flowDownloadsDir, type StepLog } from './jobs.js';
 import { flowProfileDir } from './profile.js';
-import { deductFlowCredits, getFlowCreditsInfo } from './credits.js';
+import { deductFlowCredits } from './credits.js';
+import { flowDataDir, verifiedGoogleEmail } from './account-profiles.js';
+import { GoogleVideoAccountUnavailable } from './account-attempts.js';
 import { syncFlowAccountPage } from './credit-sync.js';
-import { isInsufficientCreditWarning, readFlowAccount } from '../../../scripts/flow-account.mjs';
+import { isInsufficientCreditWarning } from '../../../scripts/flow-account.mjs';
 
 // Live Google Flow worker (Playwright browser automation).
 //
@@ -35,7 +37,7 @@ const STEP_TIMEOUT_MS = 90_000;
 const GENERATION_TIMEOUT_MS = 10 * 60_000;
 
 function shotsDir(jobId: string): string {
-  const dir = path.join(flowProfileDir(), '..', 'shots', jobId);
+  const dir = path.join(flowDataDir(), 'shots', jobId);
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
@@ -90,7 +92,7 @@ export function recoveryHint(code: OverseerCode): string {
     case 'BUDGET_BLOCKED': return 'Episode credit budget would be exceeded. Raise FLOW_CREDIT_BUDGET_PER_EPISODE or use Lite.';
     case 'RECAPTCHA_BLOCKED': return 'Google challenged the automation. Retry headed (FLOW_HEADLESS=false) once.';
     case 'POLICY_VIOLATION': return 'Google Flow flagged this prompt for safety policy. Sanitize the prompt or use reference keyframe.';
-    case 'GENERATION_FAILED': return 'Google Flow video/audio generation encountered a transient cloud error. Auto-retry triggered.';
+    case 'GENERATION_FAILED': return 'Google Check the submitted Flow clip before retrying the generation.';
     case 'TIMEOUT': return 'Render exceeded 10 minutes.';
     case 'UI_CHANGED': return 'Flow changed its markup. Check the saved screenshot and retry.';
     case 'CANCELLED': return 'Cancelled by user.';
@@ -100,6 +102,7 @@ export function recoveryHint(code: OverseerCode): string {
 
 export interface LiveRunInput {
   jobId: string;
+  profileId?: string;
   prompt?: string;
   promptWrapped: string;
   projectUrl: string;
@@ -118,6 +121,7 @@ export async function runLiveGeneration(input: LiveRunInput): Promise<{ filePath
   const { chromium } = await import('playwright');
   const headless = (process.env.FLOW_HEADLESS || 'true').toLowerCase() !== 'false';
   const dir = shotsDir(input.jobId);
+  const expectedAccount = input.profileId ? verifiedGoogleEmail(input.profileId) : '';
 
   const fail = (step: string, error: unknown, url: string): Error => {
     const code = input.signal.aborted ? 'CANCELLED' : classifyFailure(error instanceof Error ? error.message : String(error), url);
@@ -133,7 +137,7 @@ export async function runLiveGeneration(input: LiveRunInput): Promise<{ filePath
   try {
     input.onStage('Opening Flow in persistent profile', 5);
     const channel = getBrowserChannel();
-    context = await chromium.launchPersistentContext(flowProfileDir(), {
+    context = await chromium.launchPersistentContext(flowProfileDir(input.profileId), {
       channel,
       headless,
       viewport: { width: 1366, height: 900 },
@@ -147,7 +151,7 @@ export async function runLiveGeneration(input: LiveRunInput): Promise<{ filePath
     const page = context.pages()[0] || (await context.newPage());
     input.signal.throwIfAborted();
 
-    const activeAccount = getFlowCreditsInfo().account;
+    const activeAccount = expectedAccount;
     const dest = (input.projectUrl && input.projectUrl !== 'https://flow.google.com' && input.projectUrl !== 'https://flow.google.com/')
       ? input.projectUrl
       : 'https://flow.google.com/';
@@ -180,53 +184,21 @@ export async function runLiveGeneration(input: LiveRunInput): Promise<{ filePath
       }
     }
 
-    // 2. Handle Google account chooser if prompted
-    if (/accounts\.google|signin|accountchooser/i.test(page.url())) {
-      const activeAccount = getFlowCreditsInfo().account;
-      const targetTile = activeAccount
-        ? page.locator(`[data-identifier*="${activeAccount}"], li:has-text("${activeAccount}"), div[role="link"]:has-text("${activeAccount}"), [data-email*="${activeAccount}"]`).first()
-        : null;
-      if (targetTile && (await targetTile.count()) > 0) {
-        await targetTile.click();
-        await page.waitForNavigation({ timeout: 15000 }).catch(() => null);
-        await page.waitForTimeout(3000);
-      } else if (!activeAccount) {
-        const fallbackTile = page.locator('[data-identifier*="@gmail.com"], li:has-text("@gmail.com")').first();
-        if ((await fallbackTile.count()) > 0) {
-          await fallbackTile.click();
-          await page.waitForNavigation({ timeout: 15000 }).catch(() => null);
-          await page.waitForTimeout(3000);
-        }
-      } else {
-        throw fail('open', new Error(`Target account ${activeAccount} not found on Google Account Chooser. Please sign in to ${activeAccount}.`), page.url());
-      }
+    if (/\/challenge\/|recaptcha/i.test(new URL(page.url()).pathname)) {
+      throw new Error('Finish Google’s account verification in the sign-in browser before retrying.');
     }
-
+    if (/^accounts\.google\.com$/.test(new URL(page.url()).hostname) || /signin\/rejected/i.test(page.url())) {
+      throw new GoogleVideoAccountUnavailable('AUTH_EXPIRED', 'Flow needs sign-in for this saved Google account.');
+    }
     input.logStep({ step: 'open', at: new Date().toISOString(), shot: await shot(page, dir, 'open') });
 
-    // Verify active Google account matches
-    if (activeAccount) {
-      try {
-        const pageAccount = await readFlowAccount(page);
-        if (pageAccount?.account && pageAccount.account.toLowerCase() !== activeAccount.toLowerCase()) {
-          console.warn(`[Flow Worker] Account mismatch on page: loaded ${pageAccount.account}, switching to ${activeAccount}...`);
-          const switchUrl = `https://flow.google.com/?authuser=${encodeURIComponent(activeAccount)}`;
-          await page.goto(switchUrl, { waitUntil: 'domcontentloaded', timeout: STEP_TIMEOUT_MS });
-          await page.waitForTimeout(3000);
-          const recheck = await readFlowAccount(page);
-          if (recheck?.account && recheck.account.toLowerCase() !== activeAccount.toLowerCase()) {
-            throw fail('open', new Error(`Google Flow loaded account ${recheck.account} instead of active account ${activeAccount}. Please switch to ${activeAccount} via TubeFlow Login.`), page.url());
-          }
-          console.log(`[Flow Worker] Verified active account: ${activeAccount}`);
-        }
-      } catch (err: any) {
-        if (err?.message?.includes('Google Flow loaded account')) throw err;
-      }
+    const openingBalance = await syncFlowAccountPage(page, input.profileId).catch(() => null);
+    if (openingBalance?.syncError) {
+      throw new GoogleVideoAccountUnavailable('AUTH_EXPIRED', openingBalance.syncError);
     }
-
-    if (/signin\/rejected/i.test(page.url())) {
-      await shot(page, dir, 'auth-expired');
-      throw fail('open', new Error('Google sign-in rejected. Headed login required.'), page.url());
+    if (typeof openingBalance?.credits === 'number' &&
+        input.estimatedCreditCost !== undefined && openingBalance.credits < input.estimatedCreditCost) {
+      throw new GoogleVideoAccountUnavailable('INSUFFICIENT_CREDITS', 'Google Flow has insufficient credits for this clip.');
     }
 
     // 3. Enter project studio if not already inside a project
@@ -379,15 +351,6 @@ export async function runLiveGeneration(input: LiveRunInput): Promise<{ filePath
         await page.waitForTimeout(300);
       }
 
-      // Duration: 4s, 6s, 8s, 10s
-      if (input.duration) {
-        const durBtn = activePane.locator('button').filter({ hasText: `${input.duration}s` }).first();
-        if ((await durBtn.count()) > 0) {
-          await durBtn.click();
-          await page.waitForTimeout(300);
-        }
-      }
-
       // Model selection if specified
       if (input.model) {
         const modelMap: Record<string, string> = {
@@ -396,13 +359,13 @@ export async function runLiveGeneration(input: LiveRunInput): Promise<{ filePath
           'veo-3.1-quality': 'Veo 3.1 - Quality',
           'omni-flash': 'Omni 1.1 Flash',
         };
-        const targetModel = modelMap[input.model];
+        const targetModel = input.model === 'omni-flash' ? /Omni.*Flash|Flash.*Omni/i : modelMap[input.model];
         if (targetModel) {
           const dropdown = activePane.locator('button[aria-label*="model" i], button:has-text("arrow_drop_down")').first();
           if ((await dropdown.count()) > 0) {
             const currentModelText = (await dropdown.innerText().catch(() => '')).trim();
             // Only open and switch if the requested model is not already active
-            if (!currentModelText.includes(targetModel)) {
+            if (!(typeof targetModel === 'string' ? currentModelText.includes(targetModel) : targetModel.test(currentModelText))) {
               await dropdown.click();
               await page.waitForTimeout(500);
               // Target strictly inside the opened menu dropdown, avoiding the trigger button outside
@@ -412,11 +375,34 @@ export async function runLiveGeneration(input: LiveRunInput): Promise<{ filePath
                 await page.waitForTimeout(400);
               } else {
                 await page.keyboard.press('Escape');
-                await page.waitForTimeout(300);
+                throw new Error(`Requested Flow model ${input.model} is unavailable; generation was not submitted.`);
               }
             }
-          }
+          } else throw new Error('Flow model selector is unavailable; generation was not submitted.');
         }
+      }
+
+      // Available lengths depend on the selected model. Never submit with a
+      // previous model's default duration when the requested length is absent.
+      if (input.duration) {
+        const durBtn = activePane.locator('button').filter({ hasText: new RegExp(`\\b${input.duration}s\\b`) }).first();
+        if (await durBtn.count() && await durBtn.isEnabled()) await durBtn.click();
+        else {
+          const slider=activePane.locator('input[type="range"], [role="slider"]').first();
+          if (!await slider.count()) throw new Error(`Requested ${input.duration}s duration is unavailable; generation was not submitted.`);
+          await slider.focus();
+          await slider.press('Home');
+          // Omni's HTML range value is an index (0 means 3 seconds).
+          // Use the displayed length, not the internal range value.
+          const displayedLength=async()=>Number((await activePane.innerText()).match(/Length\s*(\d+(?:\.\d+)?)\s*Sec/i)?.[1]);
+          let selected=await displayedLength();
+          for(let move=0;move<20 && Number.isFinite(selected) && selected<input.duration;move++) {
+            await slider.press('ArrowRight');
+            selected=await displayedLength();
+          }
+          if(selected!==input.duration) throw new Error(`Flow duration is ${selected}s instead of ${input.duration}s; generation was not submitted.`);
+        }
+        await page.waitForTimeout(300);
       }
 
       // Close settings popup: press Escape and ensure overlay is hidden
@@ -429,6 +415,7 @@ export async function runLiveGeneration(input: LiveRunInput): Promise<{ filePath
 
       // Verify aspect ratio in settings trigger summary
       const triggerSummary = (await settingsBtn.innerText().catch(() => '')).replace(/\n+/g, ' ');
+      if(input.duration && !new RegExp(`\\b${input.duration}s\\b`).test(triggerSummary)) throw new Error(`Flow summary did not confirm ${input.duration}s; generation was not submitted: ${triggerSummary}`);
       const expectedAspectMarker = input.aspect === 'portrait' ? '9_16' : '16_9';
       if (!triggerSummary.includes(expectedAspectMarker) && !triggerSummary.includes(targetAspectLabel)) {
         console.warn(`[Flow Worker] Warning: Trigger button "${triggerSummary}" did not reflect ${targetAspectLabel}. Retrying...`);
@@ -538,25 +525,21 @@ export async function runLiveGeneration(input: LiveRunInput): Promise<{ filePath
     }
     input.logStep({ step: 'paste', at: new Date().toISOString(), shot: await shot(page, dir, 'paste') });
 
-    const creditState = await syncFlowAccountPage(page).catch(() => null);
-    if (creditState?.syncError && activeAccount) {
-      console.warn(`[Flow Worker] Account sync notice: ${creditState.syncError}`);
+    const creditState = await syncFlowAccountPage(page, input.profileId);
+    if (!creditState?.account || creditState.syncError) {
+      throw new GoogleVideoAccountUnavailable('AUTH_EXPIRED', creditState?.syncError || 'Flow did not confirm the signed-in Google account.');
     }
     // A generic prompt warning can mean an unsupported setting or a policy
     // notice. Only an explicit insufficient-credit message is a credit failure.
     const insufficientCreditsBtn = page.locator('.prompt-warning-button, [aria-label*="Insufficient credits" i]').first();
     const warningText = await insufficientCreditsBtn.isVisible().catch(() => false)
       ? [await insufficientCreditsBtn.innerText(), await insufficientCreditsBtn.getAttribute('aria-label'), await insufficientCreditsBtn.getAttribute('title')].filter(Boolean).join(' ') : '';
-    if (isInsufficientCreditWarning(warningText)) {
+    if (isInsufficientCreditWarning(warningText) ||
+        (creditState.credits !== null && input.estimatedCreditCost !== undefined && creditState.credits < input.estimatedCreditCost)) {
       await shot(page, dir, 'insufficient-credits');
-      const err = new Error('Google Flow has insufficient credits to generate this video. Please top up your Google Flow AI credits or enable still-image fallback in AutoPilot settings.');
-      (err as any).overseerCode = 'INSUFFICIENT_CREDITS';
-      throw err;
+      throw new GoogleVideoAccountUnavailable('INSUFFICIENT_CREDITS', 'Google Flow has insufficient credits for this clip.');
     }
 
-    // Click Start Generation
-    input.onStage('Submitting generation to Google Flow', 45);
-    input.signal.throwIfAborted();
     try {
       const iAgreeBtn = page.locator('button:has-text("I agree")').first();
       if (await iAgreeBtn.isVisible().catch(() => false)) {
@@ -577,10 +560,9 @@ export async function runLiveGeneration(input: LiveRunInput): Promise<{ filePath
         await page.waitForTimeout(400);
       }
 
-      await startBtn.click({ force: true }).catch(async () => {
-        await page.keyboard.press('Escape').catch(() => {});
-        await startBtn.click();
-      });
+      input.signal.throwIfAborted();
+      input.onStage('Submitting generation to Google Flow', 45);
+      await startBtn.click();
       await page.waitForTimeout(3000);
     } catch (error) {
       await shot(page, dir, 'generate-failed');
@@ -600,8 +582,6 @@ export async function runLiveGeneration(input: LiveRunInput): Promise<{ filePath
     input.onStage('Rendering in Google Flow (tracking progress)', 50);
     const deadline = Date.now() + GENERATION_TIMEOUT_MS;
     let downloadPath = '';
-    let flowRetriesLeft = 3;
-    let lastRetryAt = 0;
 
     while (Date.now() < deadline) {
       input.signal.throwIfAborted();
@@ -630,7 +610,7 @@ export async function runLiveGeneration(input: LiveRunInput): Promise<{ filePath
         }
       }
 
-      if (isFailed && Date.now() - lastRetryAt > 8000) {
+      if (isFailed) {
         console.warn(`[Flow Worker] Generation failure detected in Flow: ${errorText.replace(/\n+/g, ' ')}`);
 
         // Check if error is a safety policy violation (NOT a transient error; never auto-retry identical prompt!)
@@ -641,32 +621,8 @@ export async function runLiveGeneration(input: LiveRunInput): Promise<{ filePath
           throw fail('generate', new Error(`Flow generation rejected by safety policy: ${errorText.split('\n')[0]}`), page.url());
         }
 
-        // Check for Retry/Regenerate button inside the card or near it
-        const retryBtn = page.locator([
-          'button:has(mat-icon:has-text("refresh"))',
-          'button:has(mat-icon:has-text("replay"))',
-          'button:has(mat-icon:has-text("autorenew"))',
-          'button:has(mat-icon:has-text("sync"))',
-          'button[aria-label*="retry" i]',
-          'button[aria-label*="regenerate" i]',
-          'button[aria-label*="try again" i]',
-          'button[aria-label*="again" i]',
-        ].join(', ')).first();
-
-        if (flowRetriesLeft > 0 && (await retryBtn.count()) > 0 && (await retryBtn.isVisible().catch(() => false))) {
-          const attempt = 4 - flowRetriesLeft;
-          flowRetriesLeft--;
-          lastRetryAt = Date.now();
-          input.onStage(`Flow transient failure detected ("${errorText.slice(0, 36).replace(/\n+/g, ' ')}") — auto-clicking Retry (${attempt}/3)...`, 55);
-          await shot(page, dir, `auto-retry-${attempt}`);
-          await retryBtn.click().catch(() => {});
-          await page.waitForTimeout(4000);
-          continue;
-        } else if (flowRetriesLeft === 0 || (await retryBtn.count()) === 0) {
-          // Retries exhausted or no retry button available: fail fast! Do not wait 10 minutes!
-          await shot(page, dir, 'generation-failed');
-          throw fail('generate', new Error(`Flow generation failed: ${errorText.split('\n')[0]}`), page.url());
-        }
+        await shot(page, dir, 'generation-failed');
+        throw fail('generate', new Error(`Flow generation failed: ${errorText.split('\n')[0]}`), page.url());
       }
 
       // Check if download button is enabled (enabled only when generation is 100% complete)
@@ -777,7 +733,8 @@ export async function runLiveGeneration(input: LiveRunInput): Promise<{ filePath
     }
 
     input.onStage('Video downloaded from Flow successfully', 100);
-    if (!await syncFlowAccountPage(page).catch(() => null)) deductFlowCredits(input.estimatedCreditCost ?? 20);
+    const balanceAfter = await syncFlowAccountPage(page, input.profileId).catch(() => null);
+    if (!balanceAfter || balanceAfter.syncError) deductFlowCredits(input.estimatedCreditCost ?? 20, input.profileId);
     return { filePath: downloadPath, bytes };
   } finally {
     input.signal.removeEventListener('abort',abortBrowser);

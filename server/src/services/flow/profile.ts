@@ -1,22 +1,5 @@
 import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
-function findServerRoot(): string {
-  // Works both in dev (src/...) and production builds (dist/...).
-  let dir = path.resolve(__dirname, '..', '..');
-  for (let i = 0; i < 4; i++) {
-    if (fs.existsSync(path.join(dir, 'package.json')) && fs.existsSync(path.join(dir, 'src'))) return dir;
-    const parent = path.dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  return path.resolve(__dirname, '..', '..');
-}
-const SERVER_ROOT = findServerRoot();
-
+import { googleVideoAttemptProfiles, googleVideoProfileDir, googleVideoProfileReady, googleVideoProfiles } from './account-profiles.js';
 import { getFlowCreditsInfo, type FlowCreditsState } from './credits.js';
 
 export interface FlowStatus {
@@ -33,13 +16,10 @@ export interface FlowStatus {
   note: string;
 }
 
-export function flowProfileDir(): string {
-  const configured = process.env.FLOW_PROFILE_DIR?.trim();
-  const dir = configured
-    ? path.isAbsolute(configured) ? configured : path.resolve(SERVER_ROOT, configured)
-    : path.join(SERVER_ROOT, 'data', 'flow', 'profile-default');
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
+export function flowProfileDir(id?: string): string {
+  const directory = googleVideoProfileDir(id);
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  return directory;
 }
 
 function playwrightResolvable(): boolean {
@@ -61,18 +41,12 @@ async function chromiumPresent(): Promise<boolean> {
   }
 }
 
-function profileHasSession(dir: string): boolean {
-  // Playwright persistent contexts store cookies/storage in the profile dir.
-  // Any of these markers means a previous headed login ran here.
-  const markers = ['storageState.json', 'Default/Cookies', 'Default/Network/Cookies', 'Cookies'];
-  return markers.some((marker) => fs.existsSync(path.join(dir, marker)));
-}
-
-export async function flowStatus(): Promise<FlowStatus> {
-  const profileDir = flowProfileDir();
+export async function flowStatus(id = googleVideoProfiles().activeId): Promise<FlowStatus> {
+  const profileDir = flowProfileDir(id);
   const installed = playwrightResolvable();
   const browsersInstalled = installed ? await chromiumPresent() : false;
-  const profileReady = profileHasSession(profileDir);
+  const profileReady = googleVideoProfileReady(id) || googleVideoAttemptProfiles().some(profile => googleVideoProfileReady(profile.id));
+  const credits = getFlowCreditsInfo(id);
   const note = !installed
     ? 'Playwright package is not installed. Run npm install in server/, then npx playwright install chromium.'
     : !browsersInstalled
@@ -89,8 +63,8 @@ export async function flowStatus(): Promise<FlowStatus> {
     headless: (process.env.FLOW_HEADLESS || 'true').toLowerCase() !== 'false',
     creditBudgetPerEpisode: Number.parseInt(process.env.FLOW_CREDIT_BUDGET_PER_EPISODE || '320', 10),
     maxJobs: Math.max(1, Number.parseInt(process.env.FLOW_MAX_JOBS || '1', 10)),
-    creditsRemaining: getFlowCreditsInfo().credits,
-    credits: getFlowCreditsInfo(),
+    creditsRemaining: credits.credits,
+    credits,
     note,
   };
 }

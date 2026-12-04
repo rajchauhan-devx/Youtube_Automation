@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import '../../tests/isolated-workspace.mjs';
 import { renderVideo, resolveInputPath, serveVideoFile } from '../dist/services/video.js';
 import { planTimeline } from '../dist/services/timeline.js';
 import { safeSegment } from '../dist/services/paths.js';
+import { generatedDir, outputDir, ROOT_DATA } from '../dist/services/workspace.js';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const id = `render-test-${Date.now()}`;
-const fixture = path.join(root, 'data', 'generated', id);
+const fixture = path.join(generatedDir(), id);
 fs.mkdirSync(fixture, { recursive: true });
 const ff = args => execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: 'pipe' });
 for (const color of ['red', 'blue', 'green']) ff(['-f', 'lavfi', '-i', `color=c=${color}:s=160x90`, '-frames:v', '1', path.join(fixture, `${color}.png`)]);
@@ -27,7 +27,9 @@ const opts = { scriptId: id, imagePaths: ['red.png', 'blue.png', 'green.png'], a
 test('rejects traversal and media outside the current script', () => {
   for (const value of ['.', '..', '../secrets', 'a/b', '', null]) assert.equal(safeSegment(value), false);
   assert.throws(() => resolveInputPath('voice3.wav', '..'));
-  assert.throws(() => resolveInputPath(path.join(root, 'data', 'youtube-token.json'), id));
+  const outsideFile = path.join(ROOT_DATA, 'different-script.mp4');
+  fs.writeFileSync(outsideFile, 'fixture');
+  assert.throws(() => resolveInputPath(outsideFile, id));
   assert.equal(serveVideoFile(id, 'unfinished.partial.mp4'), null);
 });
 
@@ -77,15 +79,6 @@ test('cancellation stops FFmpeg and removes partial output', async () => {
   const timer = setTimeout(() => controller.abort(), 150);
   await assert.rejects(rendering);
   clearTimeout(timer);
-  const output = path.join(root, 'data', 'output', id);
+  const output = path.join(outputDir(), id);
   assert.equal(fs.readdirSync(output).some(f => f.endsWith('.partial.mp4')), false);
-});
-
-test.after(() => {
-  // Only test-owned directories, both constructed beneath this repository.
-  for (const directory of [fixture, path.join(root, 'data', 'output', id)]) {
-    const relative = path.relative(root, path.resolve(directory));
-    assert.ok(!relative.startsWith('..') && !path.isAbsolute(relative) && path.basename(directory) === id);
-    fs.rmSync(directory, { recursive: true, force: true });
-  }
 });

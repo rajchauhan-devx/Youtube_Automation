@@ -1,10 +1,11 @@
+import { GoogleVideoAccounts } from '../generation/GoogleVideoAccounts';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Camera, Clapperboard, Film, Music2, Plus, RefreshCw } from 'lucide-react';
 import { antigravityMovieSteps, type MoviePlan } from '../../../server/src/services/movie-plan';
 import { videoProviders, videoProviderLabels, type VideoProvider } from '../../../server/src/services/video-providers';
 import { createWorkspaceUrl } from '../../services/workspaceApi';
 
-type Job = {id:string; sceneIndex?:number; state:string; stage?:string; error?:string; url?:string; provider?:VideoProvider};
+type Job = {id:string; sceneIndex?:number; state:string; stage?:string; overseerCode?:string; googleAccount?:string; error?:string; url?:string; provider?:VideoProvider};
 type Asset = {reference?:string; approved?:string; jobs?:string[]; review?:string};
 type Cut = {state:string;error?:string;url?:string;seconds?:number;review?:string};
 type Draft = {
@@ -31,6 +32,7 @@ export function MoviesTab({accountId,accountName}:{accountId:string;accountName:
   const [pilot,setPilot]=useState(false);
   const [repair,setRepair]=useState('');
   const [workspaceNote,setWorkspaceNote]=useState('');
+  const [showAccounts,setShowAccounts]=useState(false);
   const dirty=Boolean(movie && plan && JSON.stringify(movie.plan)!==JSON.stringify(plan));
 
   const request=useCallback(async<T,>(suffix:string,method='GET',body?:unknown):Promise<T>=>{
@@ -67,7 +69,7 @@ export function MoviesTab({accountId,accountName}:{accountId:string;accountName:
   },[request,movieId,busy,dirty,polling]);
 
   const flattened=useMemo(()=>plan?.scenes.flatMap(s=>s.shots)||[],[plan]);
-  const timeline=flattened.reduce((sum,s)=>sum+(s.out-s.in)/s.rate,0);
+  const timeline=plan?.studioIdent?.duration ?? flattened.reduce((sum,s)=>sum+(s.out-s.in)/s.rate,0);
   function action(actionName:string,item?:string,take?:string,note?:string) {
     if (!movie) return;
     void execute(()=>request('/'+movie.id+'/actions','POST',{revision:movie.revision,action:actionName,item,take,note,pilot}));
@@ -86,7 +88,11 @@ export function MoviesTab({accountId,accountName}:{accountId:string;accountName:
   return <div className="mx-auto max-w-6xl space-y-5">
     <header className={panel}>
       <p className="text-xs font-medium text-muted">{accountName}</p>
-      <h1 className="mt-1 text-2xl font-semibold text-white">Movies</h1>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="mt-1 text-2xl font-semibold text-white">Movies</h1>
+        <button className={button} onClick={()=>setShowAccounts(true)}>Google video accounts</button>
+      </div>
+      <GoogleVideoAccounts isOpen={showAccounts} onClose={()=>setShowAccounts(false)} />
       <div className="mt-4 grid gap-3 md:grid-cols-2">
         <select aria-label="Saved movie" className={field} value={movie?.id||''} disabled={busy} onChange={e=>{
           const selected=e.target.value;
@@ -127,6 +133,13 @@ export function MoviesTab({accountId,accountName}:{accountId:string;accountName:
           <button key={key} className={button+(key===active?' border-accent/70':'')} aria-pressed={key===active} onClick={()=>setActive(key)}><Icon className="mr-1 inline size-4" /> {label}</button>)}</nav>
       </section>
       {active==='development'&&<section className={panel+' space-y-4'}>
+        {plan.studioMontage&&<p className="rounded-lg border border-amber-500/30 p-3 text-sm text-amber-200">{plan.studioMontage.requireMotion?'Moving footage montage':'Epic image montage'} · maximum 10 seconds. Footage resolves through the transparent final wordmark before the logo hold.</p>}
+        <label className="flex items-center gap-2 text-sm text-white"><input type="checkbox" disabled={locked||plan.scenes.length>0} checked={Boolean(plan.studioIdent)} onChange={e=>detail('studioIdent',e.target.checked?{brand:accountName,duration:10}:undefined)} />Studio logo opening</label>
+        {plan.studioIdent&&<div className="grid gap-3 sm:grid-cols-2">
+          <label className="text-sm text-muted">Studio name<input className={field} disabled={locked} value={plan.studioIdent.brand} onChange={e=>detail('studioIdent',{...plan.studioIdent!,brand:e.target.value})} /></label>
+          <label className="text-sm text-muted">Opening seconds<input className={field} disabled={locked} type="number" min="6" max="15" value={plan.studioIdent.duration} onChange={e=>detail('studioIdent',{...plan.studioIdent!,duration:Number(e.target.value)})} /></label>
+          <p className="text-xs text-muted sm:col-span-2">Original gold sun-and-flame emblem, exact studio lettering, and a fast light reveal. Preview the animation, then add an approved Flow Music signature.</p>
+        </div>}
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="text-sm text-muted">Title<input className={field} disabled={locked} value={plan.title} onChange={e=>detail('title',e.target.value)} /></label>
           <label className="text-sm text-muted">Target seconds<input className={field} type="number" min="10" disabled={locked} value={plan.targetSeconds} onChange={e=>detail('targetSeconds',Number(e.target.value))} /></label>
@@ -141,6 +154,16 @@ export function MoviesTab({accountId,accountName}:{accountId:string;accountName:
         {!locked&&<button className={button} onClick={()=>detail('characters',[...plan.characters,{name:'Character '+(plan.characters.length+1),direction:''}])}>Add character</button>}
       </section>}
       {active==='video'&&<section className={panel+' space-y-4'}>
+        {plan.studioIdent&&<div className="space-y-3">
+          <h3 className="font-semibold text-white">Studio logo opening · visual preview</h3>
+          <p className="text-sm text-muted">This preview is silent. The final export adds your approved Flow Music cue.</p>
+          <button className={button} disabled={blocked||movie.cuts.ident?.state==='running'} onClick={()=>action('ident-preview')}>Render logo animation preview</button>
+          {movie.cuts.ident?.state==='running'&&<p role="status" className="text-sm text-muted">Rendering logo animation…</p>}
+          {movie.cuts.ident?.error&&<p role="alert" className="text-sm text-red-300">{movie.cuts.ident.error}</p>}
+          {movie.cuts.ident?.url&&<><video className="w-full rounded-lg" controls preload="metadata" src={movie.cuts.ident.url} /><a className={button+' inline-block'} href={movie.cuts.ident.url} download>Download visual preview</a></>}
+          <textarea className={field} aria-label="Logo preview review" placeholder="Check the reveal, studio lettering, pacing and final hold" value={review} onChange={e=>setReview(e.target.value)} />
+          <button className={button} disabled={blocked||movie.cuts.ident?.state!=='ready'||review.trim().length<6} onClick={()=>action('preview','ident',undefined,review)}>Approve visual opening</button>
+        </div>}
         <div className="space-y-2">
           <label className="flex items-center gap-2 text-sm text-gray-300"><input type="checkbox" checked={pilot} onChange={e=>setPilot(e.target.checked)} /> Generate takes for the representative scene before production review</label>
           <textarea className={field} aria-label="Take repair direction" placeholder="Optional correction for the next take" value={repair} onChange={e=>setRepair(e.target.value)} />
@@ -168,14 +191,32 @@ export function MoviesTab({accountId,accountName}:{accountId:string;accountName:
                 <textarea aria-label="Exact spoken dialogue" className={field} placeholder="Exact spoken dialogue" disabled={locked} value={shot.dialogue} onChange={e=>patch({dialogue:e.target.value})} />
                 <textarea aria-label="Storyboard prompt" className={field} placeholder="Storyboard reference and framing" value={shot.boardPrompt} onChange={e=>patch({boardPrompt:e.target.value})} />
                 <textarea aria-label="Video prompt" className={field} placeholder="Performance, camera, movement and ambience" value={shot.videoPrompt} onChange={e=>patch({videoPrompt:e.target.value})} />
+                <label className="flex items-center gap-2 text-sm text-muted"><input type="checkbox" checked={Boolean(shot.preserveArtwork)} onChange={e=>patch({preserveArtwork:e.target.checked})} />Preserve supplied title artwork and lettering</label>
                 <div className="flex flex-wrap gap-2">
-                  <button className={button} disabled={blocked} onClick={()=>action('board',shot.id)}>Generate board</button>
-                  <button className={button} disabled={blocked||!asset?.reference} onClick={()=>action('video',shot.id,undefined,repair)}>Generate {videoProviderLabels[provider]} take</button>
+                  <button className={button} disabled={blocked||Boolean(shot.sourceShotId)} onClick={()=>action('board',shot.id)}>Generate board</button>
+                  {shot.sourceShotId&&<button className={button} disabled={blocked||!movie.shots[shot.sourceShotId]?.approved||review.trim().length<6} onClick={()=>action('reuse-take',shot.id,undefined,review)}>Use approved source take</button>}
+                  {shot.mediaType==='still'&&<button className={button} disabled={blocked||!asset?.reference||review.trim().length<6} onClick={()=>action('approve-board',shot.id,undefined,review)}>Approve image</button>}
+                  <label className={button+' cursor-pointer'}>Import artwork<input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" disabled={blocked} onChange={e=>{
+                    const file=e.target.files?.[0]; e.target.value='';
+                    if(!file||!movie) return;
+                    void execute(async()=>{
+                      if(file.size>8*1024*1024) throw Error('Choose an image under 8 MB.');
+                      const data=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(Error('Could not read image.'));reader.readAsDataURL(file);});
+                      return request('/'+movie.id+'/actions','POST',{revision:movie.revision,action:'import-board',item:shot.id,data});
+                    });
+                  }} /></label>
+                  {shot.mediaType!=='still'&&!shot.sourceShotId&&<button className={button} disabled={blocked||!asset?.reference} onClick={()=>action('video',shot.id,undefined,repair)}>Generate {videoProviderLabels[provider]} take</button>}
                   {!locked&&<button className={button} onClick={()=>sceneChange(sceneIndex,{shots:scene.shots.filter(s=>s.id!==shot.id)})}>Remove shot</button>}
                 </div>
                 {asset?.reference&&<img className="w-full max-w-md rounded-lg" src={media(asset.reference)} alt="Storyboard reference" />}
                 {jobs.map(j=><div key={j.id} className="my-2 space-y-2 text-sm text-muted">
-                  <p>{videoProviderLabels[j.provider ?? 'google-flow']} · {j.stage||j.state}{j.error?' · '+j.error:''}</p>
+                  {j.overseerCode==='ACCOUNTS_UNAVAILABLE'&&<button className={button} disabled={blocked} onClick={()=>void execute(async()=>{
+                    const url=createWorkspaceUrl(accountId,'long','flow/jobs/'+j.id+'/resume');
+                    const res=await fetch(url,{method:'POST'});
+                    if(!res.ok){const data=await res.json();throw Error(data.error || 'Could not resume the take.');}
+                    return request('/'+movie.id);
+                  })}>Resume take</button>}
+                  <p>{videoProviderLabels[j.provider ?? 'google-flow']} · {j.stage||j.state}{j.googleAccount?' · '+j.googleAccount:''}{j.error?' · '+j.error:''}</p>
                   {j.url&&<><video className="w-full max-w-md rounded-lg" controls preload="metadata" src={j.url} /><button className={button} disabled={blocked||review.trim().length<6} onClick={()=>action('take',shot.id,j.id,review)}>Approve take</button></>}
                 </div>)}
               </div>
@@ -188,7 +229,7 @@ export function MoviesTab({accountId,accountName}:{accountId:string;accountName:
           {movie.cuts[scene.id]?.url&&<video className="w-full max-w-2xl rounded-lg" controls preload="metadata" src={movie.cuts[scene.id].url} />}
           {locked&&<button className={button} disabled={blocked||movie.cuts[scene.id]?.state!=='ready'||review.trim().length<6||!scene.shots.length||scene.shots.some(s=>!movie.shots[s.id]?.approved)} onClick={()=>action(movie.previewApproved?'scene-review':'preview',scene.id,undefined,review)}>{movie.cuts[scene.id]?.review?'Update scene review':movie.previewApproved?'Approve scene edit':'Approve representative scene'}</button>}
         </div>)}
-        {!locked&&<button className={button} onClick={()=>detail('scenes',[...plan.scenes,{id:id(),title:'Scene '+(plan.scenes.length+1),purpose:'',shots:[]}])}>Add scene</button>}
+        {!locked&&!plan.studioIdent&&<button className={button} onClick={()=>detail('scenes',[...plan.scenes,{id:id(),title:'Scene '+(plan.scenes.length+1),purpose:'',shots:[]}])}>Add scene</button>}
       </section>}
       {active==='music'&&<section className={panel+' space-y-4'}>
         <textarea className={field} aria-label="Music review" placeholder="Review notes for the cue you are approving" value={review} onChange={e=>setReview(e.target.value)} />
@@ -218,14 +259,14 @@ export function MoviesTab({accountId,accountName}:{accountId:string;accountName:
         <h3 className="font-semibold text-white">Timeline · {timeline.toFixed(1)} seconds / {plan.targetSeconds} target</h3>
         <div className="flex h-3 overflow-hidden rounded bg-bg" aria-hidden="true">{flattened.map(s=><div key={s.id} className="border-r border-bg bg-cyan-600" style={{flex:(s.out-s.in)/s.rate}} />)}</div>
         {plan.scenes.map((scene,si)=><div key={scene.id} className="space-y-2"><h4 className="text-sm font-semibold text-white">{scene.title}</h4>
-          {scene.shots.map((shot,i)=><div key={shot.id} className="grid grid-cols-3 gap-2 rounded-lg border border-border p-2 text-sm text-muted sm:grid-cols-4">
+          {scene.shots.map((shot,i)=><div key={shot.id} className="grid grid-cols-3 gap-2 rounded-lg border border-border p-2 text-sm text-muted sm:grid-cols-6">
             <span className="col-span-3 self-center sm:col-span-1">Shot {i+1} · {shot.speaker||'Visual'}</span>
-            {(['in','out','rate'] as const).map(key=><label key={key}>{key==='rate'?'Speed ×':key==='in'?'In (s)':'Out (s)'}<input className={field} type="number" step=".05" value={shot[key]} onChange={e=>sceneChange(si,{shots:scene.shots.map(s=>s.id===shot.id?{...s,[key]:Number(e.target.value)}:s)})} /></label>)}
+            {(['in','out','rate','sourceVolume','fadeOut'] as const).map(key=><label key={key}>{key==='rate'?'Speed ×':key==='in'?'In (s)':key==='out'?'Out (s)':key==='sourceVolume'?'Original audio (0–1)':'Fade out (s)'}<input className={field} type="number" step=".05" value={shot[key] ?? (key==='sourceVolume'?1:0)} onChange={e=>sceneChange(si,{shots:scene.shots.map(s=>s.id===shot.id?{...s,[key]:Number(e.target.value)}:s)})} /></label>)}
           </div>)}
         </div>)}
-        {plan.cues.map((cue,i)=><div className="grid grid-cols-3 gap-2 rounded-lg border border-border p-2 text-sm text-muted sm:grid-cols-4" key={cue.id}>
+        {plan.cues.map((cue,i)=><div className="grid grid-cols-3 gap-2 rounded-lg border border-border p-2 text-sm text-muted sm:grid-cols-5" key={cue.id}>
           <span className="col-span-3 self-center sm:col-span-1">{cue.title}</span>
-          {(['start','length','gain'] as const).map(key=><label key={key}>{key==='start'?'Start (s)':key==='length'?'Length (s)':'Gain (0–1)'}<input className={field} type="number" step=".05" value={cue[key]} onChange={e=>detail('cues',plan.cues.map((c,j)=>i===j?{...c,[key]:Number(e.target.value)}:c))} /></label>)}
+          {(['start','sourceIn','length','gain'] as const).map(key=><label key={key}>{key==='start'?'Start (s)':key==='sourceIn'?'Source in (s)':key==='length'?'Length (s)':'Gain (0–1)'}<input className={field} type="number" step=".05" value={cue[key] ?? 0} onChange={e=>detail('cues',plan.cues.map((c,j)=>i===j?{...c,[key]:Number(e.target.value)}:c))} /></label>)}
         </div>)}
         <button className={button} disabled={blocked||movie.export?.state==='running'} onClick={()=>action('export')}>Render local MP4</button>
         {movie.export?.state==='running'&&<p role="status" className="text-sm text-muted">Rendering movie…</p>}

@@ -13,7 +13,8 @@ import { validateEditingSettings } from '../services/auto-edit.js';
 import { removePreviousRenders } from '../services/render-output.js';
 import { generateSubtitleFile } from '../services/subtitle.js';
 import { synchronizedCaptionAss } from '../services/final-captions.js';
-import { listMusicTracks, resolveMusicTrack, ensureDefaultMusicTracks } from '../services/music.js';
+import { listMusicTracks, resolveMusicTrack, ensureDefaultMusicTracks, resolveMusicAttribution } from '../services/music.js';
+import { importFreeToUseTrack, listFreeToUseCategories, searchFreeToUseTracks } from '../services/freetouse-music.js';
 import { startMusic, musicJobStatus, musicInstalled, cancelMusic, resolveGeneratedMusic, generateMusicPrompt } from '../services/local-music.js';
 import fs from 'fs';
 import path from 'path';
@@ -68,6 +69,39 @@ renderRouter.get('/music/local/:trackId', (req, res) => {
   const track = listMusicTracks().find(item => item.id === req.params.trackId);
   if (!track) { res.status(404).json({ error: 'Track not found' }); return; }
   res.sendFile(track.path);
+});
+renderRouter.get('/music/freetouse/categories', async (_req, res) => {
+  try {
+    const categories = await listFreeToUseCategories();
+    res.json({ categories });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Could not load Free To Use categories' });
+  }
+});
+renderRouter.get('/music/freetouse/search', async (req, res) => {
+  try {
+    const query = typeof req.query.query === 'string' ? req.query.query : undefined;
+    const categoryId = typeof req.query.categoryId === 'string' ? req.query.categoryId : undefined;
+    const limit = req.query.limit ? Number(req.query.limit) : undefined;
+    const offset = req.query.offset ? Number(req.query.offset) : undefined;
+    const tracks = await searchFreeToUseTracks({ query, categoryId, limit, offset });
+    res.json({ tracks });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Could not search Free To Use tracks' });
+  }
+});
+renderRouter.post('/music/freetouse/import', async (req, res) => {
+  const trackId = typeof req.body?.trackId === 'string' ? req.body.trackId.trim() : '';
+  if (!trackId) {
+    res.status(400).json({ error: 'trackId is required' });
+    return;
+  }
+  try {
+    const result = await importFreeToUseTrack(trackId);
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to import Free To Use track' });
+  }
 });
 renderRouter.get('/music/status/:scriptId', (req, res) => {
   res.json({ ...musicJobStatus(req.params.scriptId), installed: musicInstalled() });
@@ -412,7 +446,14 @@ const startRender: import('express').RequestHandler = async (req, res) => {
         if (revision && renderRevision(scriptId) !== revision) {
           throw new Error('The story, scene assets or motion graphics changed during rendering. Render again with the current settings.');
         }
-        atomicJson(`${result.outputPath}.json`, { revision, resolution: `${resolution?.width || 1080}x${resolution?.height || 1920}`, duration: result.duration });
+        const bgmAttribution = resolvedBgm ? resolveMusicAttribution(resolvedBgm) : undefined;
+        atomicJson(`${result.outputPath}.json`, {
+          revision,
+          resolution: `${resolution?.width || 1080}x${resolution?.height || 1920}`,
+          duration: result.duration,
+          ...(bgmTrack ? { bgmTrack } : {}),
+          ...(bgmAttribution ? { bgmAttribution } : {}),
+        });
         const entry = activeRenders.get(workspaceKey(scriptId));
         if (entry === job) {
           entry.status = 'done';

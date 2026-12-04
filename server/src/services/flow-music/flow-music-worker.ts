@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import type { BrowserContext } from 'playwright';
 import type { FlowMusicSettings, FlowMusicJob } from './flow-music-types.js';
+import { downloadGeneratedFlowSong, openFlowMusicLibrary } from './provider-download.js';
 import {
   flowMusicProfileDir,
   flowMusicDownloadsDir,
@@ -24,8 +26,6 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const SERVER_ROOT = path.resolve(__dirname, '..', '..', '..');
-
-const KNOWN_DEMO_CLIP_IDS = ['08d9809f-5d31-4da9-b8b8-92ddcf51d443'];
 
 const jobs = new Map<string, FlowMusicJob>();
 
@@ -61,15 +61,6 @@ export function clearFlowMusicJobs(): void {
   jobs.clear();
 }
 
-function isValidCapturedAudioBuffer(buf: Buffer): boolean {
-  if (!buf || buf.length < 30_000) return false;
-  const head = buf.subarray(0, 64).toString('utf8').trimStart().toLowerCase();
-  if (head.startsWith('<!doctype') || head.startsWith('<html') || head.startsWith('{')) {
-    return false;
-  }
-  return true;
-}
-
 /**
  * Live Google Flow Music generator powered by Playwright, with automatic
  * local ACE-Step 1.5 singing-song engine and clean procedural fallback.
@@ -94,12 +85,14 @@ export async function startFlowMusicGeneration(
 
   // Background execution
   void (async () => {
+    const { finishFlowMusicLogin } = await import('../../routes/flow-music.js');
+    await finishFlowMusicLogin();
     const profileDir = flowMusicProfileDir();
     cleanLockFiles(profileDir);
     const downloadsDir = flowMusicDownloadsDir();
     const outputFile = path.join(downloadsDir, `${jobId}.mp3`);
 
-    let context: any = null;
+    let context: BrowserContext | undefined;
     let generatedWithPlaywright = false;
     let usedEngine = 'flowmusic.app';
 
@@ -183,27 +176,9 @@ export async function startFlowMusicGeneration(
           }
         }
 
-        // Start a fresh session if "New session" is available so old songs are not re-captured
-        const newSessionBtn = page.locator('button:has-text("New session"), a:has-text("New session")').first();
-        if (await newSessionBtn.count() && (await newSessionBtn.isVisible().catch(() => false))) {
-          await newSessionBtn.click({ force: true }).catch(() => {});
-          await page.waitForTimeout(1500);
-        }
-
-        // Snapshot all pre-existing audio URLs BEFORE submitting the prompt
-        const preExistingUrls = new Set<string>(
-          await page.evaluate(() =>
-            Array.from(document.querySelectorAll('audio'))
-              .map((a) => a.getAttribute('src') || a.currentSrc || '')
-              .filter(Boolean)
-          ).catch(() => [])
-        );
-
-        const isNewGeneratedAudioUrl = (url: string): boolean => {
-          if (!url || preExistingUrls.has(url)) return false;
-          if (KNOWN_DEMO_CLIP_IDS.some((id) => url.includes(id))) return false;
-          return true;
-        };
+        // Restrict capture to this submission's session and record pre-existing library IDs.
+        await page.goto(new URL('/session', page.url()).href, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+        const catalog = await openFlowMusicLibrary(page).catch(() => undefined);
 
         job.stage = 'Entering prompt & lyrics into Google Flow Music composer';
         job.progress = 40;
@@ -235,129 +210,32 @@ export async function startFlowMusicGeneration(
           throw new Error('Please enter a music prompt before generating.');
         }
 
-        await composer.click({ force: true }).catch(() => {});
-        await composer.fill(fullPrompt).catch(() => {});
-        await page.waitForTimeout(1000);
+        await composer.fill(fullPrompt);
         if ((job.state as string) === 'cancelled') return;
-
-        // Arm network audio capture ONLY right before submitting the new prompt
-        let armedAfterSubmit = false;
-        page.on('response', async (response: any) => {
-          if (!armedAfterSubmit || generatedWithPlaywright) return;
-          const url = response.url();
-          if (!isNewGeneratedAudioUrl(url)) return;
-          const ct = response.headers()['content-type'] || '';
-          const looksLikeAudio = ct.includes('audio') || url.includes('.mp3') || url.includes('.m4a') || url.includes('.wav') || url.includes('clips/');
-          if (!looksLikeAudio) return;
-
-          try {
-            let buffer: Buffer | null = null;
-            if (response.status() === 200) {
-              buffer = await response.body();
-            } else if (response.status() === 206) {
-              // Range chunk; fetch complete file via Playwright request context
-              const fullRes = await context.request.get(url, { timeout: 20000 }).catch(() => null);
-              if (fullRes?.ok()) {
-                buffer = await fullRes.body();
-              }
-            }
-            if (buffer && isValidCapturedAudioBuffer(buffer)) {
-              fs.writeFileSync(outputFile, buffer);
-              if ((await probeAudioDuration(outputFile)) > 1) {
-                generatedWithPlaywright = true;
-              } else {
-                try { fs.unlinkSync(outputFile); } catch {}
-              }
-            }
-          } catch {}
-        });
 
         // Submit prompt
         job.stage = 'Submitting prompt to Google Flow Music Lyria AI engine';
         job.progress = 55;
         job.updatedAt = new Date().toISOString();
 
-        armedAfterSubmit = true;
-        const sendBtn = page.locator('button[aria-label="Send message"]');
-        if (await sendBtn.count() && (await sendBtn.isEnabled().catch(() => false))) {
-          await sendBtn.click({ force: true }).catch(() => {});
-        } else {
-          await composer.press('Enter').catch(() => {});
-        }
+        await page.getByRole('button', { name: 'Send message', exact: true }).click({ timeout: 15_000 });
 
         job.stage = 'Composing full music track with Google Flow Music AI';
         job.progress = 65;
         job.updatedAt = new Date().toISOString();
 
-        // Monitor for newly generated track up to 90 seconds
-        for (let attempt = 0; attempt < 18; attempt++) {
-          if ((job.state as string) === 'cancelled') return;
-          await page.waitForTimeout(5000);
-          if ((job.state as string) === 'cancelled') return;
-
-          if (generatedWithPlaywright && fs.existsSync(outputFile)) {
-            break;
-          }
-
-          // Check if a sign-in modal popped up after pressing Send
-          const modalLogin = await page
-            .locator('[role="dialog"] button:has-text("Log in"), [role="dialog"] button:has-text("Sign in")')
-            .first()
-            .isVisible()
-            .catch(() => false);
-          if (modalLogin) {
-            saveFlowMusicAccount({ account: '', status: 'auth_required' });
-            throw new Error('Google Flow Music requested sign-in after prompt submission');
-          }
-
-          // Check for brand-new <audio> elements
-          const audioTags = page.locator('audio');
-          const audioCount = await audioTags.count();
-          if (audioCount > 0) {
-            for (let j = 0; j < audioCount; j++) {
-              const src = await audioTags.nth(j).getAttribute('src').catch(() => '');
-              if (src && src.startsWith('http') && isNewGeneratedAudioUrl(src)) {
-                try {
-                  const audioData = await page.evaluate(async (url: string) => {
-                    const res = await fetch(url);
-                    const b = await res.arrayBuffer();
-                    return Array.from(new Uint8Array(b));
-                  }, src);
-                  const buf = Buffer.from(audioData);
-                  if (isValidCapturedAudioBuffer(buf)) {
-                    fs.writeFileSync(outputFile, buf);
-                    if ((await probeAudioDuration(outputFile)) > 1) {
-                      generatedWithPlaywright = true;
-                      break;
-                    } else {
-                      try { fs.unlinkSync(outputFile); } catch {}
-                    }
-                  }
-                } catch {}
-              }
-            }
-            if (generatedWithPlaywright) break;
-          }
-
-          // Check for download button
-          const dlBtn = page.locator('button[aria-label*="download" i], a[download]').first();
-          if (await dlBtn.count() && (await dlBtn.isVisible().catch(() => false))) {
-            const dlPromise = page.waitForEvent('download', { timeout: 15000 }).catch(() => null);
-            await dlBtn.click({ force: true }).catch(() => {});
-            const dl = await dlPromise;
-            if (dl) {
-              await dl.saveAs(outputFile);
-              if ((await probeAudioDuration(outputFile)) > 1) {
-                generatedWithPlaywright = true;
-                break;
-              } else {
-                try { fs.unlinkSync(outputFile); } catch {}
-              }
-            }
-          }
+        const downloaded = await downloadGeneratedFlowSong({
+          page, library: catalog?.library, existing: catalog?.existing ?? new Set(), output: outputFile,
+          cancelled: () => job.state === 'cancelled',
+        });
+        if (downloaded) {
+          generatedWithPlaywright = (await probeAudioDuration(outputFile)) > 1;
+          if (!generatedWithPlaywright) fs.rmSync(outputFile, { force: true });
         }
-      } catch (err: any) {
-        console.warn(`[Flow Music] Playwright live generation skipped: ${err?.message}. Engaging local AI song engine...`);
+      } catch (error) {
+        if (error && typeof error === 'object' && 'authRequired' in error) saveFlowMusicAccount({ account: '', status: 'auth_required' });
+        console.warn('[Flow Music] Provider download failed:', error instanceof Error ? error.message : String(error));
+        if (!generatedWithPlaywright) fs.rmSync(outputFile, { force: true });
       } finally {
         if (context) {
           await context.close().catch(() => {});

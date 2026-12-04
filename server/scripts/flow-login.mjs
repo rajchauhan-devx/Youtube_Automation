@@ -1,199 +1,87 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import path from 'path';
-import fs from 'fs';
-import { fileURLToPath } from 'url';
 import { readFlowAccount } from './flow-account.mjs';
+import { googleGeminiHome, googleVidsHome, readGoogleAccountEmail } from './google-video-identity.mjs';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const SERVER_ROOT = path.resolve(__dirname, '..');
+const serverRoot = fileURLToPath(new URL('../', import.meta.url));
+const directory = process.env.FLOW_PROFILE_DIR?.trim();
+const profileDir = directory ? path.resolve(serverRoot, directory) : path.join(serverRoot, 'data', 'flow', 'profile-default');
+const dataDir = path.dirname(profileDir);
+const expectedEmail = process.env.FLOW_EXPECTED_GOOGLE_EMAIL || '';
+const isVids = process.argv.includes('--google-vids');
+const isGemini = process.argv.includes('--google-gemini');
 
-function getBrowserChannel() {
-  if (process.env.FLOW_BROWSER_CHANNEL) {
-    return process.env.FLOW_BROWSER_CHANNEL;
-  }
-  if (process.platform === 'win32') {
-    const edgePaths = [
-      'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-      'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-    ];
-    if (edgePaths.some((p) => fs.existsSync(p))) {
-      return 'msedge';
-    }
-  }
-  return undefined;
-}
-
-function cleanLockFiles(dir) {
-  const lockFiles = ['SingletonLock', 'SingletonCookie', 'SingletonSocket', 'lockfile'];
-  for (const f of lockFiles) {
-    try {
-      fs.unlinkSync(path.join(dir, f));
-    } catch {}
-  }
-}
-
-function wipeDirectoryContents(dir) {
-  if (!fs.existsSync(dir)) return;
-  try {
-    fs.rmSync(dir, { recursive: true, force: true });
-    return;
-  } catch {}
-  // Fallback: delete files individually
-  try {
-    const files = fs.readdirSync(dir);
-    for (const file of files) {
-      const full = path.join(dir, file);
-      try {
-        fs.rmSync(full, { recursive: true, force: true });
-      } catch {}
-    }
-  } catch {}
+function saveJson(name, value) {
+  const file = path.join(dataDir, name);
+  const temporary = file + '.' + process.pid + '.tmp';
+  fs.writeFileSync(temporary, JSON.stringify(value, null, 2), { mode: 0o600 });
+  fs.renameSync(temporary, file);
 }
 
 async function main() {
-  const configured = process.env.FLOW_PROFILE_DIR?.trim();
-  const profileDir = configured
-    ? path.isAbsolute(configured) ? configured : path.resolve(SERVER_ROOT, configured)
-    : path.join(SERVER_ROOT, 'data', 'flow', 'profile-default');
-
-  const dataDir = path.dirname(profileDir);
-  fs.mkdirSync(dataDir, { recursive: true });
-
+  fs.mkdirSync(profileDir, { recursive: true, mode: 0o700 });
   const pidFile = path.join(dataDir, 'login.pid');
+  // A stopped helper may leave a marker behind. An existing browser owns its Chromium lock.
   try {
-    fs.writeFileSync(pidFile, String(process.pid), 'utf8');
-  } catch {}
-
-  const creditsPath = path.join(dataDir, 'credits.json');
-  const isFresh = process.argv.includes('--fresh');
-
-  if (isFresh) {
-    console.log(`Clearing previous Google Flow profile and credentials for fresh login...`);
-    // Reset credits.json so old account is immediately cleared
-    try {
-      const blankCredits = {
-        credits: null,
-        account: '',
-        tier: '',
-        source: 'unknown',
-        costPerVideo: 20,
-        lastSync: null,
-      };
-      fs.writeFileSync(creditsPath, JSON.stringify(blankCredits, null, 2), 'utf8');
-    } catch (e) {
-      console.warn('Could not reset credits.json:', e.message);
+    const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+    if (Number.isSafeInteger(pid) && pid > 1) {
+      process.kill(pid, 0);
+      throw new Error('A sign-in browser is already open for this profile.');
     }
-    wipeDirectoryContents(profileDir);
+  } catch (error) {
+    if (error.code !== 'ENOENT' && error.code !== 'ESRCH') throw error;
   }
-
-  fs.mkdirSync(profileDir, { recursive: true });
-  cleanLockFiles(profileDir);
-
-  const channel = getBrowserChannel();
-  console.log(`\n======================================================`);
-  console.log(` Google Flow One-Time Login Helper`);
-  console.log(` Profile Directory: ${profileDir}`);
-  console.log(` Browser Channel:   ${channel || 'bundled chromium'}`);
-  console.log(` Fresh Session:     ${isFresh ? 'YES' : 'NO'}`);
-  console.log(` PID:               ${process.pid}`);
-  console.log(`======================================================\n`);
-  console.log(`Opening browser window...`);
-  console.log(`1. Sign in to your Google Account (with Google Flow / Pro access).`);
-  console.log(`2. Verify that Google Flow studio loads.`);
-  console.log(`3. When you are done, simply CLOSE the browser window.\n`);
-
-  const launchArgs = [
-    '--start-maximized',
-    '--disable-blink-features=AutomationControlled',
-    '--no-default-browser-check',
-  ];
-
+  fs.writeFileSync(pidFile, String(process.pid), { mode: 0o600 });
   let context;
+  let interval;
   try {
+    const channel = process.env.FLOW_BROWSER_CHANNEL || (process.platform === 'win32' ? 'msedge' : undefined);
     context = await chromium.launchPersistentContext(profileDir, {
-      channel,
-      headless: false,
-      viewport: null,
-      args: launchArgs,
-      timeout: 15000,
+      channel, headless: false, viewport: null, args: ['--start-maximized'], timeout: 15_000,
     });
-  } catch (launchErr) {
-    console.warn(`Launch with channel "${channel}" failed: ${launchErr.message}. Falling back to default Chromium...`);
-    cleanLockFiles(profileDir);
-    context = await chromium.launchPersistentContext(profileDir, {
-      headless: false,
-      viewport: null,
-      args: launchArgs,
-      timeout: 15000,
+    const closed = new Promise(resolve => context.once('close', resolve));
+    for (const name of ['SIGTERM', 'SIGINT']) process.once(name, () => { void context.close().catch(() => {}); });
+    const page = context.pages()[0] || await context.newPage();
+    const flowHome = new URL('https://flow.google.com/');
+    if (expectedEmail) flowHome.searchParams.set('authuser', expectedEmail);
+    const destination = isGemini ? googleGeminiHome(expectedEmail) : isVids ? googleVidsHome(expectedEmail) : flowHome.href;
+    await page.goto(destination, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(error => {
+      console.warn('Initial navigation:', error.message);
     });
-  }
-
-  const page = context.pages()[0] || (await context.newPage());
-  try {
-    await page.bringToFront();
-  } catch {}
-
-  let activeAccount = '';
-  try {
-    if (fs.existsSync(creditsPath)) {
-      const parsed = JSON.parse(fs.readFileSync(creditsPath, 'utf8'));
-      activeAccount = parsed.account || '';
-    }
-  } catch {}
-
-  const targetUrl = isFresh
-    ? 'https://accounts.google.com/ServiceLogin?service=wise&passive=1209600&continue=https%3A%2F%2Fflow.google.com%2F'
-    : (activeAccount
-        ? `https://flow.google.com/?authuser=${encodeURIComponent(activeAccount)}`
-        : 'https://flow.google.com/');
-
-  console.log(`Navigating to ${targetUrl}...`);
-  try {
-    await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
-  } catch (navErr) {
-    console.warn(`Initial navigation notice: ${navErr.message}`);
-  }
-
-  // Monitor in background for account changes while user is browsing
-  let syncing = false;
-  const interval = setInterval(async () => {
-    if (syncing) return;
-    syncing = true;
-    try {
-      if (page.isClosed()) return;
-      const url = page.url();
-      // Only sync if user has actually reached flow.google.com
-      if (!url.includes('flow.google.com')) return;
-      const snapshot = await readFlowAccount(page);
-      if (snapshot && snapshot.account) {
-        fs.writeFileSync(
-          creditsPath,
-          JSON.stringify({ ...snapshot, source: 'flow', lastSync: new Date().toISOString(), costPerVideo: 20 }, null, 2),
-          'utf8'
-        );
-        console.log(`[Flow] Synced ${snapshot.credits} credits for ${snapshot.account}.`);
-      }
-    } catch {} finally {
-      syncing = false;
-    }
-  }, 4000);
-
-  // Wait until user closes the browser
-  await new Promise((resolve) => {
-    context.on('close', () => {
-      clearInterval(interval);
+    console.log('Sign in, open the generation tool, wait for the account to appear in the studio, then close this browser.');
+    let syncing = false;
+    let pinnedEmail = expectedEmail;
+    async function syncIdentity() {
+      if (syncing) return;
+      syncing = true;
       try {
-        fs.unlinkSync(pidFile);
-      } catch {}
-      resolve();
-    });
-  });
-
-  console.log(`\nBrowser closed! Your Google Flow session has been saved.`);
-  console.log(`You can now run automated video generation on this PC!\n`);
+        for (const tab of context.pages()) {
+          const host = new URL(tab.url()).hostname;
+          const credits = host === 'flow.google.com' ? await readFlowAccount(tab) : null;
+          const email = credits?.account.toLowerCase() || (['gemini.google.com', 'docs.google.com'].includes(host) ? await readGoogleAccountEmail(tab) : '');
+          if (!email || (pinnedEmail && email !== pinnedEmail)) continue;
+          pinnedEmail = email;
+          saveJson('identity.json', { account: email });
+          if (credits) saveJson('credits.json', { ...credits, source: 'flow', lastSync: new Date().toISOString(), costPerVideo: 20 });
+          break;
+        }
+      } catch {} finally {
+        syncing = false;
+      }
+    }
+    interval = setInterval(() => { void syncIdentity(); }, 2500);
+    void syncIdentity();
+    await closed;
+  } finally {
+    clearInterval(interval);
+    await context?.close().catch(() => {});
+    if (fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8') === String(process.pid)) fs.unlinkSync(pidFile);
+  }
 }
 
-main().catch((err) => {
-  console.error('Login helper error:', err.message);
-  process.exit(1);
+main().catch(error => {
+  console.error('Google video sign-in failed:', error.message);
+  process.exitCode = 1;
 });

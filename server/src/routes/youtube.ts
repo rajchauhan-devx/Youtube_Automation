@@ -7,6 +7,7 @@ import { chat, getGeminiApiKey } from '../services/gemini.js';
 import { youtubeAuthRouter } from './youtube-auth.js';
 import { createOAuth2Client, verifyChannel } from '../services/youtube-auth.js';
 import { tokenPath, atomicJson, getAccount } from '../services/accounts.js';
+import { appendMusicAttribution, resolveMusicAttribution } from '../services/music.js';
 import { currentWorkspace, generatedDir, mediaUrl, outputDir, workspaceKey } from '../services/workspace.js';
 import { safeSegment, containedFile } from '../services/paths.js';
 import { store } from '../services/store.js';
@@ -248,8 +249,14 @@ youtubeRouter.post('/upload', async (req, res) => {
     const thumbPath = cover && [genScriptDir, outputScriptDir].map(dir => containedFile(dir, cover)).find(file => fs.existsSync(file) && fs.statSync(file).isFile());
     if (cover && !thumbPath) throw new Error('The selected thumbnail no longer exists. Select an available image.');
     const fileSize = fs.statSync(videoPath).size;
+    const renderMeta = readRenderMetadata(`${videoPath}.json`);
+    const musicAttribution =
+      renderMeta.bgmAttribution || resolveMusicAttribution(script?.timelineConfig?.bgmTrack);
 
     let uploadDescription = description.trim();
+    if (musicAttribution) {
+      uploadDescription = appendMusicAttribution(uploadDescription, musicAttribution);
+    }
     if (isShortWorkspace && !/#shorts\b/i.test(uploadDescription)) {
       uploadDescription = uploadDescription ? `${uploadDescription}\n\n#Shorts` : '#Shorts';
     }
@@ -272,7 +279,7 @@ youtubeRouter.post('/upload', async (req, res) => {
       snippetPayload.categoryId = String(categoryId);
     }
 
-    const renderDuration = readRenderMetadata(`${videoPath}.json`).duration;
+    const renderDuration = renderMeta.duration;
     const reviewedDuration = script.retentionReview?.videoFilename === videoFilename && script.retentionReview.renderHash === renderFileHash(videoPath)
       ? script.retentionReview.duration : undefined;
     const production = productionMemory(script, reviewedDuration || renderDuration || script.duration || 30);

@@ -555,21 +555,7 @@ export function resolveSubtitleFontSize(
   const isShorts = format === 'shorts';
 
   if (typeof subtitleSize === 'number' && !isNaN(subtitleSize) && subtitleSize > 0) {
-    if (isShorts) {
-      if (style === 'motion') {
-        // Map 40-320 to 70-135px for 1080x1920 vertical shorts
-        return Math.min(135, Math.max(70, Math.round(50 + subtitleSize * 0.38)));
-      }
-      // Map 40-320 to 44-76px
-      return Math.min(76, Math.max(44, Math.round(36 + subtitleSize * 0.18)));
-    } else {
-      if (style === 'motion') {
-        // Map 40-320 to 48-84px for 1920x1080 horizontal widescreen
-        return Math.min(84, Math.max(48, Math.round(38 + subtitleSize * 0.22)));
-      }
-      // Map 40-320 to 34-54px
-      return Math.min(54, Math.max(34, Math.round(28 + subtitleSize * 0.12)));
-    }
+    return Math.round(Math.max(40, Math.min(320, subtitleSize)) * (isShorts ? 1 : 0.75));
   }
 
   const preset =
@@ -641,7 +627,7 @@ function appendPhraseWordsToAss(opts: {
       const color = MOTION_PALETTE[paletteIdx % MOTION_PALETTE.length];
 
       const chars = [...w.word].length;
-      const effSize =
+      const preferredSize =
         chars >= 18
           ? Math.round(fontSize * 0.70)
           : chars >= 14
@@ -649,6 +635,9 @@ function appendPhraseWordsToAss(opts: {
           : chars >= 10
           ? Math.round(fontSize * 0.90)
           : fontSize;
+      const availableWidth = (format === 'shorts' ? 1080 : 1920) * 0.88;
+      const widthLimit = Math.floor(availableWidth / Math.max(1, chars * 0.62));
+      const effSize = Math.min(preferredSize, widthLimit);
       const sizeTag = effSize !== fontSize ? `\\fs${effSize}` : '';
 
       const entrance = Math.round(100 + profile.wordPop * (w.onDownbeat ? 1.5 : 1.1));
@@ -729,6 +718,9 @@ function appendPhraseWordsToAss(opts: {
           ? ASS_HIGHLIGHT_PALETTE[(w.beatIndex >= 0 ? w.beatIndex : sceneIdx) % ASS_HIGHLIGHT_PALETTE.length]
           : ASS_WHITE;
         tags += `\\1c${color}\\bord2\\t(0,100,\\bord3)`;
+        lines.push(
+          `Dialogue: 0,${formatAssTime(w.start)},${formatAssTime(end)},${styleName},,0,0,0,,{${fadeIn}\\1a&H60&\\3c${color}\\bord5\\blur4}${text}`
+        );
       }
 
       lines.push(

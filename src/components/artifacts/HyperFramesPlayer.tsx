@@ -201,6 +201,7 @@ export const HyperFramesPlayer = forwardRef<PlayerRef, PlayerProps>(
           height: '100%',
           backgroundColor: '#000',
           overflow: 'hidden',
+          containerType: 'inline-size',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
@@ -287,6 +288,32 @@ export const HyperFramesPlayer = forwardRef<PlayerRef, PlayerProps>(
                       fonts: Object.fromEntries((project.style?.fontAssetIds || []).map((id: string) => [id, `sg-font-${id}`])) }} />;
                 }
 
+                const g = art.graphic;
+                if (g?.kind === 'title' && !art.dynamicMotion) {
+                  const elapsed = Math.max(0, (roundedFrame - art.startFrame) / fps);
+                  const remaining = (art.endFrame - roundedFrame) / fps;
+                  const progress = Math.min(1, elapsed / 0.3);
+                  return (
+                    <div key={art.id} style={{
+                      position: 'absolute',
+                      left: `${g.bounds.x / compositionWidth * 100}%`,
+                      top: `${g.bounds.y / compositionHeight * 100}%`,
+                      width: `${g.bounds.width / compositionWidth * 100}%`,
+                      minHeight: `${g.bounds.height / compositionHeight * 100}%`,
+                      display: 'flex', flexDirection: 'column', justifyContent: 'center',
+                      boxSizing: 'border-box', padding: '1.5cqw', color: '#fff', zIndex: 30,
+                      pointerEvents: 'none',
+                      fontFamily: project?.style?.fontFamily || 'inherit',
+                      opacity: Math.min(progress, remaining / 0.2),
+                      transform: `translateY(${(1 - progress) * 8}px)`,
+                      textShadow: '0 2px 10px #000, 0 0 3px #000', overflowWrap: 'anywhere',
+                    }}>
+                      <div data-editing-text="motion" style={{ fontSize: `clamp(10px, ${3800 / compositionWidth}cqw, 38px)`, fontWeight: 900, lineHeight: 1.25 }}>{g.title}</div>
+                      {g.detail && <div style={{ fontSize: `clamp(9px, ${1800 / compositionWidth}cqw, 18px)`, fontWeight: 600, color: '#cbd5e1', marginTop: 4 }}>{g.detail}</div>}
+                    </div>
+                  );
+                }
+
                 // Check for Open-Source Remotion Motion Graphic Templates First!
                 const dm = art.dynamicMotion;
                 const templateKey = dm?.templateId || dm?.type || art.templateId || art.graphic?.templateId;
@@ -314,7 +341,6 @@ export const HyperFramesPlayer = forwardRef<PlayerRef, PlayerProps>(
                   );
                 }
 
-                const g = art.graphic;
                 if (!g) return null;
 
                 // Captions / Subtitles: Safe lower-third (bottom: 18%), compact font size, active word highlight
@@ -361,21 +387,6 @@ export const HyperFramesPlayer = forwardRef<PlayerRef, PlayerProps>(
                         ))}
                       </span>
                     </div>
-                  );
-                }
-
-                // 1. Cinematic Title Intro
-                if (g.kind === 'title') {
-                  return (
-                    <RemotionTemplatePlayer
-                      key={art.id}
-                      templateId="cinematic-title-intro"
-                      frame={Math.max(0, roundedFrame - art.startFrame)}
-                      fps={fps}
-                      width={compositionWidth}
-                      height={compositionHeight}
-                      durationInFrames={Math.max(1, art.endFrame - art.startFrame)}
-                    />
                   );
                 }
 

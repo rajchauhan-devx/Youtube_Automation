@@ -31,7 +31,8 @@ test("mixed timeline preserves stills, moving frames, overlays, short-clip hold 
   const a = p.artifacts[0];
   a.sceneId = second.id; a.startFrame = 24;
   a.nodes = [];
-  a.graphic = {kind: "badge", title: "Bronze", detail: "", bounds: {x: 40, y: 24, width: 180, height: 54}};
+  const bounds = {x: 40, y: 24, width: 180, height: 54};
+  a.graphic = {kind: "badge", title: "Bronze", detail: "", bounds};
   validateProject(p);
   const id = randomUUID();
   await exportVideo(p, id, new AbortController().signal, () => {});
@@ -46,8 +47,14 @@ test("mixed timeline preserves stills, moving frames, overlays, short-clip hold 
     const rgb = await sharp(png).extract({left: 400, top: 180, width: 1, height: 1}).removeAlpha().raw().toBuffer();
     colors.push([...rgb]);
     if (frame === 42) {
-      const overlay = await sharp(png).extract({left: 45, top: 30, width: 1, height: 1}).removeAlpha().raw().toBuffer();
-      assert.ok(overlay[2] < 150, "artifact background overlays the blue moving scene");
+      const {data, info} = await sharp(png)
+        .extract({left: bounds.x, top: bounds.y, width: bounds.width, height: bounds.height})
+        .removeAlpha().raw().toBuffer({resolveWithObject: true});
+      let brightPixels = 0;
+      for (let i = 0; i < data.length; i += info.channels) {
+        if (data[i] > 185 && data[i + 1] > 185 && data[i + 2] > 185) brightPixels++;
+      }
+      assert.ok(brightPixels > 50, "white badge lettering overlays the blue moving scene");
     }
   }
   assert.ok(colors[1][0] > 200 && colors[1][2] < 30, "clip starts at local frame zero after still");

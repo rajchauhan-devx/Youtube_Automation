@@ -1,5 +1,9 @@
 # Youtube_Automation
 
+## Run the studio
+
+On macOS, use Node.js 22 and install FFmpeg. From the repository root, run `npm ci`, `npm ci --prefix server`, and `npm run build:all`. Then use `npm start` to open the built app at `http://127.0.0.1:3001`. For development, use `npm run dev`. See the [macOS setup guide](docs/MAC_SETUP.md) for browser installation, provider credentials, and startup verification.
+
 **Setting up another PC?** Open the **Setup** screen in the left sidebar (ex-Settings).
 It lists every model/engine live from `/api/setup` — script LLMs (Gemini, Ollama Qwen 3.5 4B,
 OpenCode/Groq/OpenRouter free models), voice (Google Chirp 3 HD default, Edge, OpenRouter, legacy Omni),

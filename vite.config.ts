@@ -1,10 +1,19 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+
+function configuredPort(relative: string) {
+  const file = new URL(relative, import.meta.url);
+  return existsSync(file) ? parseEnv(readFileSync(file, 'utf8')).PORT : undefined;
+}
+
+const port = process.env.PORT || configuredPort('./server/.env') || configuredPort('./.env') || '3001';
 
 export default defineConfig({
   plugins: [react()],
   optimizeDeps: {
-    exclude: ['lucide-react'],
+    include: ['lucide-react'],
   },
   server: {
     watch: {
@@ -14,7 +23,7 @@ export default defineConfig({
     },
     proxy: {
       '/api': {
-        target: `http://127.0.0.1:${process.env.PORT || '3001'}`,
+        target: `http://127.0.0.1:${port}`,
         changeOrigin: false,
       },
     },

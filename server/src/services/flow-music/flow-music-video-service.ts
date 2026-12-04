@@ -1422,6 +1422,25 @@ export interface StartFlowVideoPipelineOptions {
   existingImages?: Array<{ filename?: string; url?: string; line?: string; prompt?: string } | string>;
 }
 
+function resolveReusableKeyframe(
+  dir: string,
+  value: NonNullable<StartFlowVideoPipelineOptions['existingImages']>[number] | undefined,
+  format: 'shorts' | 'long',
+  index: number,
+): string {
+  const raw = typeof value === 'string' ? value : value?.filename || value?.url || '';
+  const name = path.basename(raw.split(/[?#]/)[0]);
+  if (/^[a-zA-Z0-9_.-]+\.png$/i.test(name)) {
+    const dedicated = name.replace(/_(?:shorts|long)_scene_(\d+)\.png$/i, `_${format}_scene_$1.png`);
+    for (const candidate of new Set([dedicated, name])) {
+      const file = containedFile(dir, candidate);
+      const info = fs.statSync(file, { throwIfNoEntry: false });
+      if (info?.isFile() && info.size > 1000) return file;
+    }
+  }
+  throw new Error(`Scene ${index + 1} has no saved ${format} keyframe to reuse. Select its existing images or start a fresh generation.`);
+}
+
 /**
  * Start the full multi-image and dual-format video generation pipeline.
  * Gated strictly by song approval.
@@ -1477,7 +1496,7 @@ export async function startFlowVideoPipeline(
     // all have access to the full, authentic spoken & sung song lyrics.
     const studioDraft = getFlowMusicStudioState();
     const isMatchingStudioDraft = studioDraft.scriptId === scriptId;
-    let referenceLyrics = (opts.lyrics || (isMatchingStudioDraft ? studioDraft.lyrics : '') || studioDraft.lyrics || '').trim();
+    let referenceLyrics = (opts.lyrics || (isMatchingStudioDraft ? studioDraft.lyrics : '') || '').trim();
     const metaPath = audioPath.replace(/\.(mp3|wav|m4a|ogg|aac)$/i, '.json');
 
     if (!referenceLyrics && audioPath) {
@@ -1619,6 +1638,14 @@ export async function startFlowVideoPipeline(
     const defaultAspect: '9:16' | '16:9' =
       opts.aspectRatio || (requestedFormat === 'long' ? '16:9' : '9:16');
 
+    const reuseSources = opts.reuseImages
+      ? opts.existingImages ?? listFlowVideoJobs(scriptId).reverse().find(previous => previous.state === 'done')?.images ?? []
+      : undefined;
+    const reusable = reuseSources && scenes.map((_, index) => ({
+      shorts: shouldRenderShorts ? resolveReusableKeyframe(outDir, reuseSources[index], 'shorts', index) : undefined,
+      long: shouldRenderLong ? resolveReusableKeyframe(outDir, reuseSources[index], 'long', index) : undefined,
+    }));
+
     const imageFiles: string[] = [];
     const shortsImageFiles: string[] = [];
     const longImageFiles: string[] = [];
@@ -1631,48 +1658,10 @@ export async function startFlowVideoPipeline(
         const imgFilename = `${jobId}_scene_${i}.png`;
         const imgPath = path.join(outDir, imgFilename);
 
-        let reused = false;
-        if (opts.reuseImages) {
-          let candidatePath: string | null = null;
-          if (Array.isArray(opts.existingImages) && opts.existingImages[i]) {
-            const item = opts.existingImages[i];
-            const raw = typeof item === 'string' ? item : item.filename || item.url || '';
-            if (raw) {
-              const clean = path.basename(raw.split('?')[0]);
-              const p = path.join(outDir, clean);
-              if (fs.existsSync(p) && fs.statSync(p).size > 1000) {
-                candidatePath = p;
-              }
-            }
-          }
-          if (!candidatePath) {
-            // Look for any existing recent scene image ending with _scene_${i}.png
-            try {
-              const files = fs
-                .readdirSync(outDir)
-                .filter((f) => f.endsWith(`_scene_${i}.png`) && f !== imgFilename)
-                .map((f) => ({ name: f, path: path.join(outDir, f), mtime: fs.statSync(path.join(outDir, f)).mtimeMs }))
-                .sort((a, b) => b.mtime - a.mtime);
-              if (files.length > 0 && fs.statSync(files[0].path).size > 1000) {
-                candidatePath = files[0].path;
-              }
-            } catch {}
-          }
-
-          if (candidatePath) {
-            try {
-              fs.copyFileSync(candidatePath, imgPath);
-              reused = true;
-              console.log(
-                `[Flow Music Re-Render] Reused keyframe for Scene ${i + 1}/${scenes.length} from ${path.basename(candidatePath)}`
-              );
-            } catch (err) {
-              console.warn(`[Flow Music Re-Render] Could not copy ${candidatePath}:`, err);
-            }
-          }
-        }
-
-        if (!reused) {
+        const source = requestedFormat === 'long' ? reusable?.[i].long : reusable?.[i].shorts;
+        if (source) {
+          fs.copyFileSync(source, imgPath);
+        } else {
           job.stage = `Generating HD Scene ${i + 1}/${scenes.length} (${defaultAspect}): ${scene.line.slice(0, 40)}...`;
           job.progress = 15 + Math.round((i / scenes.length) * 35);
           job.updatedAt = new Date().toISOString();
@@ -1689,8 +1678,9 @@ export async function startFlowVideoPipeline(
           console.log(
             `[Flow Music Image] Scene ${i + 1}/${scenes.length} generated via ${generated.provider} (${generated.model}, ${defaultAspect}, ${Math.round(generated.bytes / 1024)} KB)`
           );
-        } else {
-          job.stage = `Re-using keyframe for Scene ${i + 1}/${scenes.length}...`;
+        }
+        if (source) {
+          job.stage = `Reusing keyframe for Scene ${i + 1}/${scenes.length}...`;
           job.progress = 15 + Math.round(((i + 1) / scenes.length) * 35);
           job.updatedAt = new Date().toISOString();
         }
@@ -1710,37 +1700,10 @@ export async function startFlowVideoPipeline(
         const longImgFilename = `${jobId}_long_scene_${i}.png`;
         const longImgPath = path.join(outDir, longImgFilename);
 
-        let reusedShorts = false;
-        let reusedLong = false;
-        if (opts.reuseImages) {
-          // Look for dedicated shorts scene image
-          try {
-            const shortsFiles = fs
-              .readdirSync(outDir)
-              .filter((f) => (f.endsWith(`_shorts_scene_${i}.png`) || f.endsWith(`_scene_${i}.png`)) && f !== shortsImgFilename)
-              .map((f) => ({ path: path.join(outDir, f), mtime: fs.statSync(path.join(outDir, f)).mtimeMs }))
-              .sort((a, b) => b.mtime - a.mtime);
-            if (shortsFiles.length > 0 && fs.statSync(shortsFiles[0].path).size > 1000) {
-              fs.copyFileSync(shortsFiles[0].path, shortsImgPath);
-              reusedShorts = true;
-            }
-          } catch {}
-
-          // Look for dedicated long scene image
-          try {
-            const longFiles = fs
-              .readdirSync(outDir)
-              .filter((f) => (f.endsWith(`_long_scene_${i}.png`) || f.endsWith(`_scene_${i}.png`)) && f !== longImgFilename)
-              .map((f) => ({ path: path.join(outDir, f), mtime: fs.statSync(path.join(outDir, f)).mtimeMs }))
-              .sort((a, b) => b.mtime - a.mtime);
-            if (longFiles.length > 0 && fs.statSync(longFiles[0].path).size > 1000) {
-              fs.copyFileSync(longFiles[0].path, longImgPath);
-              reusedLong = true;
-            }
-          } catch {}
-        }
-
-        if (!reusedShorts) {
+        const sources = reusable?.[i];
+        if (sources?.shorts) {
+          fs.copyFileSync(sources.shorts, shortsImgPath);
+        } else {
           job.stage = `Generating HD Shorts Scene ${i + 1}/${scenes.length} (9:16)...`;
           job.progress = 15 + Math.round((i / scenes.length) * 18);
           job.updatedAt = new Date().toISOString();
@@ -1754,7 +1717,9 @@ export async function startFlowVideoPipeline(
             scriptId: `${jobId}_s${i}_s`,
           });
         }
-        if (!reusedLong) {
+        if (sources?.long) {
+          fs.copyFileSync(sources.long, longImgPath);
+        } else {
           job.stage = `Generating HD Long Scene ${i + 1}/${scenes.length} (16:9)...`;
           job.progress = 15 + Math.round(18 + (i / scenes.length) * 17);
           job.updatedAt = new Date().toISOString();

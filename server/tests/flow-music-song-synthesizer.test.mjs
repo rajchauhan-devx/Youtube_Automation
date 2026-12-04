@@ -2,17 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const REPO_ROOT = path.resolve(__dirname, '../..');
+import '../../tests/isolated-workspace.mjs';
+import { mockFlowMusicVocals } from './fixtures/flow-music-vocals.mjs';
 
 test('Song Synthesizer & Vocal Language Suite', async (t) => {
   const { detectSongLanguage, synthesizeFullSongTrack } = await import('../dist/services/flow-music/song-synthesizer.js');
 
-  const testOutputDir = path.join(REPO_ROOT, 'server/data/flow-music/test-output');
-  fs.mkdirSync(testOutputDir, { recursive: true });
+  const testOutputDir = process.env.TUBEFLOW_DATA_DIR;
+  const requests = mockFlowMusicVocals(t, testOutputDir);
 
   await t.test('detectSongLanguage correctly classifies Devanagari, Romanized Hindi / Hinglish, English, and overrides', () => {
     // Devanagari
@@ -52,10 +49,10 @@ test('Song Synthesizer & Vocal Language Suite', async (t) => {
       duration: 8,
     };
 
-    const result = await synthesizeFullSongTrack(settings, testAudio, 8);
+    await synthesizeFullSongTrack(settings, testAudio, 8);
     assert.ok(fs.existsSync(testAudio), 'Generated audio file must exist');
     assert.ok(fs.statSync(testAudio).size > 10000, 'Audio size must be > 10KB');
-    console.log('[Test English] Whisper transcribed text:', result.transcription);
+    assert.equal(requests.at(-1)?.voice.languageCode, 'en-US');
 
     try { fs.unlinkSync(testAudio); } catch {}
   });
@@ -73,10 +70,10 @@ test('Song Synthesizer & Vocal Language Suite', async (t) => {
       duration: 8,
     };
 
-    const result = await synthesizeFullSongTrack(settings, testAudio, 8);
+    await synthesizeFullSongTrack(settings, testAudio, 8);
     assert.ok(fs.existsSync(testAudio), 'Generated audio file must exist');
     assert.ok(fs.statSync(testAudio).size > 10000, 'Audio size must be > 10KB');
-    console.log('[Test Hinglish] Whisper transcribed text:', result.transcription);
+    assert.equal(requests.at(-1)?.voice.languageCode, 'hi-IN');
 
     try { fs.unlinkSync(testAudio); } catch {}
   });
@@ -94,10 +91,10 @@ test('Song Synthesizer & Vocal Language Suite', async (t) => {
       duration: 8,
     };
 
-    const result = await synthesizeFullSongTrack(settings, testAudio, 8);
+    await synthesizeFullSongTrack(settings, testAudio, 8);
     assert.ok(fs.existsSync(testAudio), 'Generated audio file must exist');
     assert.ok(fs.statSync(testAudio).size > 10000, 'Audio size must be > 10KB');
-    console.log('[Test Hindi] Whisper transcribed text:', result.transcription);
+    assert.equal(requests.at(-1)?.voice.languageCode, 'hi-IN');
 
     try { fs.unlinkSync(testAudio); } catch {}
   });

@@ -1,7 +1,7 @@
+import { GoogleVideoAccounts } from './GoogleVideoAccounts';
 import { mediaScenes } from '../../../server/src/services/shorts-media';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Copy, Plus, Loader2, Sparkles, Square, Film, Image as ImageIcon, Download, User, RefreshCw, ExternalLink, X } from 'lucide-react';
+import { Copy, Plus, Loader2, Sparkles, Square, Film, Image as ImageIcon, Download, User, RefreshCw } from 'lucide-react';
 import { type Script, getChannelLoraProfile, formatPromptWithChannelStyleDna } from '../../data';
 import { useWorkspaceApi } from '../../services/workspaceApi';
 import { GenerationDisclosure } from './GenerationDisclosure';
@@ -14,6 +14,7 @@ import { videoProviderLabels, videoProviders } from '../../../server/src/service
 interface FlowJobState {
   id: string;
   provider?: FlowVideoProvider;
+  resolution?: '720p' | '1080p';
   state: 'queued' | 'running' | 'done' | 'error' | 'cancelled';
   stage: string;
   progress: number;
@@ -23,200 +24,9 @@ interface FlowJobState {
 }
 
 function sceneVideoDuration(provider: FlowVideoProvider, spokenSeconds?: number, plannedSeconds?: number) {
+  if (provider === 'google-gemini') return Math.min(10, Math.max(3, Math.round(spokenSeconds ?? plannedSeconds ?? 8)));
   if (provider === 'google-vids') return Math.min(15, Math.max(3, Math.round(spokenSeconds ?? plannedSeconds ?? 8)));
   return Math.min(10, Math.max(4, Math.round(spokenSeconds ?? 8)));
-}
-
-// Per-scene Google Flow automation: start → poll → download → import.
-// Uses the global /api/flow routes (own Google session); the downloaded MP4 is
-// imported through the workspace-scoped media-import, same as manual upload.
-interface FlowAccountModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  credits: FlowCreditsState | null;
-  onUpdated: () => void;
-}
-
-function FlowAccountModal({ isOpen, onClose, credits, onUpdated }: FlowAccountModalProps) {
-  const [emailInput, setEmailInput] = useState(credits?.account || '');
-  const [creditsInput, setCreditsInput] = useState(credits?.credits != null ? String(credits.credits) : '');
-  const [launching, setLaunching] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [msg, setMsg] = useState('');
-
-  useEffect(() => {
-    if (credits) {
-      setEmailInput(credits.account || '');
-      setCreditsInput(credits.credits == null ? '' : String(credits.credits));
-    }
-  }, [credits]);
-
-  if (!isOpen) return null;
-
-  async function handleLaunchLogin(fresh = false) {
-    setLaunching(true);
-    setMsg(fresh ? 'Launching clean browser window…' : 'Launching browser window…');
-    if (fresh) {
-      setEmailInput('');
-      setCreditsInput('');
-    }
-    try {
-      const res = await globalThis.fetch('/api/flow/launch-login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fresh }),
-      });
-      const data = await res.json() as { message?: string; error?: string };
-      if (!res.ok || data.error) {
-        throw new Error(data.error || 'Failed to launch login window');
-      }
-      setMsg(data.message || (fresh ? 'Clean browser opened! Sign into your new Google account, then close the browser.' : 'Browser opened! Sign into your Google account, then close the browser.'));
-      const poll = setInterval(() => {
-        onUpdated();
-      }, 3000);
-      setTimeout(() => clearInterval(poll), 60000);
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Failed to launch login window');
-    } finally {
-      setLaunching(false);
-    }
-  }
-
-  async function handleSaveManual() {
-    setSaving(true);
-    setMsg('');
-    try {
-      const res = await globalThis.fetch('/api/flow/credits', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          account: emailInput.trim(),
-          ...(creditsInput.trim() ? { credits: Number(creditsInput) } : {}),
-        }),
-      });
-      if (!res.ok) throw new Error('Enter a valid credit estimate.');
-      onUpdated();
-      setMsg('Account info updated successfully!');
-      setTimeout(() => {
-        onClose();
-      }, 1000);
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Failed to update');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return createPortal(
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-md rounded-2xl border border-white/10 bg-gray-900 p-6 shadow-2xl space-y-4">
-        <div className="flex items-center justify-between border-b border-white/10 pb-3">
-          <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-purple-500/20 text-purple-300">
-              <Sparkles className="h-4 w-4" />
-            </span>
-            <div>
-              <h3 className="text-sm font-semibold text-white">Google Flow Account & Credits</h3>
-              <p className="text-[11px] text-gray-400">Switch account or sync credit balance</p>
-            </div>
-          </div>
-          <button type="button" onClick={onClose} className="rounded-lg p-1 text-gray-400 hover:bg-white/10 hover:text-white">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        {/* Current status card */}
-        <div className="rounded-xl border border-purple-500/20 bg-purple-950/30 p-3.5 space-y-1.5">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-gray-400">Active Google Account:</span>
-            <span className="font-semibold text-purple-200">{credits?.account || 'Account not synced'}</span>
-          </div>
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-gray-400">Current Balance:</span>
-            <span className="font-semibold text-emerald-300">{credits?.credits == null ? 'Balance not synced' : `${credits.credits} credits`}{credits?.source !== 'flow' && credits?.credits != null ? ' · Estimate' : ''}</span>
-          </div>
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-gray-400">Tier:</span>
-            <span className="rounded bg-purple-500/20 px-1.5 py-0.5 text-[10px] font-bold text-purple-300 border border-purple-500/30">
-              {credits?.tier || 'Not synced'}
-            </span>
-          </div>
-        </div>
-
-        {/* Method 1: Launch headed browser */}
-        <div className="space-y-2 rounded-xl border border-white/5 bg-black/20 p-3.5">
-          <h4 className="text-xs font-semibold text-white">1. Switch Account in Browser</h4>
-          <p className="text-[11px] text-gray-400">
-            Opens Microsoft Edge / Chrome. Sign into another Google account with Flow credits, then close the window.
-          </p>
-          <div className="flex flex-col gap-2">
-            <button
-              type="button"
-              disabled={launching}
-              onClick={() => void handleLaunchLogin(false)}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-purple-600 px-3 py-2 text-xs font-semibold text-white hover:bg-purple-500 disabled:opacity-50 transition shadow-lg shadow-purple-900/30"
-            >
-              {launching ? <Loader2 className="h-4 w-4 animate-spin" /> : <ExternalLink className="h-4 w-4" />}
-              Open Browser (Current Profile)
-            </button>
-            <button
-              type="button"
-              disabled={launching}
-              onClick={() => void handleLaunchLogin(true)}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-gray-800 border border-purple-500/30 px-3 py-2 text-xs font-semibold text-purple-300 hover:bg-purple-950/40 disabled:opacity-50 transition"
-              title="Clears stored browser cookies for Google Flow so you can sign in to a different account freshly"
-            >
-              {launching ? <Loader2 className="h-4 w-4 animate-spin" /> : <ExternalLink className="h-4 w-4" />}
-              Switch Account (Fresh Clean Sign-in)
-            </button>
-          </div>
-        </div>
-
-        {/* Method 2: Manual email / balance update */}
-        <div className="space-y-2 rounded-xl border border-white/5 bg-black/20 p-3.5">
-          <h4 className="text-xs font-semibold text-white">2. Quick Account Info & Balance Sync</h4>
-          <div className="space-y-2">
-            <div>
-              <label className="text-[11px] text-gray-400 block mb-1">Google Email / Account Label</label>
-              <input
-                type="text"
-                value={emailInput}
-                onChange={(e) => setEmailInput(e.target.value)}
-                placeholder="e.g. yourname@gmail.com"
-                className="w-full rounded-lg border border-white/10 bg-black/40 px-3 py-1.5 text-xs text-white placeholder-gray-500 focus:border-purple-500 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="text-[11px] text-gray-400 block mb-1">Current Credits Balance</label>
-              <input
-                type="number"
-                value={creditsInput}
-                onChange={(e) => setCreditsInput(e.target.value)}
-                placeholder="e.g. 800"
-                className="w-full rounded-lg border border-white/10 bg-black/40 px-3 py-1.5 text-xs text-white placeholder-gray-500 focus:border-purple-500 focus:outline-none"
-              />
-            </div>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => void handleSaveManual()}
-              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/15 disabled:opacity-50 transition"
-            >
-              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-              Save & Sync Info
-            </button>
-          </div>
-        </div>
-
-        {msg && (
-          <p className="text-center text-xs text-purple-300 bg-purple-500/10 rounded-lg p-2 border border-purple-500/20 leading-relaxed">
-            {msg}
-          </p>
-        )}
-      </div>
-    </div>,
-    document.body
-  );
 }
 
 function FlowVideoButton({ scriptId, sceneIndex, prompt, duration, aspect, provider, workspaceFetch, useReferenceImage, defaultResolution = '720p', voiceProvider, disabled, hasReference, onEnsureReference, onImported, onError, onNotice }: {
@@ -236,9 +46,12 @@ function FlowVideoButton({ scriptId, sceneIndex, prompt, duration, aspect, provi
   const [credits, setCredits] = useState<FlowCreditsState | null>(null);
   const [resolution, setResolution] = useState<'720p' | '1080p'>(defaultResolution);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
-  const isVids = provider === 'google-vids';
-  const engine = isVids ? 'Google Vids' : 'Flow';
-  const request = isVids ? workspaceFetch : globalThis.fetch;
+  const usesWebVideo = provider !== 'google-flow';
+  const isGemini = provider === 'google-gemini';
+  const engine = videoProviderLabels[provider];
+  const request = usesWebVideo ? workspaceFetch : globalThis.fetch;
+  const pending = job?.overseerCode === 'ACCOUNTS_UNAVAILABLE' && job.provider === provider &&
+    (!job.resolution || job.resolution === resolution) ? job : undefined;
 
   useEffect(() => {
     setResolution(defaultResolution);
@@ -272,7 +85,7 @@ function FlowVideoButton({ scriptId, sceneIndex, prompt, duration, aspect, provi
     setBusy(true);
     onError('');
     try {
-      if (onEnsureReference && !isVids) {
+      if (!pending && onEnsureReference && !usesWebVideo) {
         onNotice('Ensuring 2D reference frame is generated…');
         try {
           await onEnsureReference();
@@ -281,9 +94,9 @@ function FlowVideoButton({ scriptId, sceneIndex, prompt, duration, aspect, provi
         }
       }
       onNotice(`Starting ${engine} video generation…`);
-      const res = await request('/api/flow/jobs', {
+      const res = await request(pending ? `/api/flow/jobs/${pending.id}/resume` : '/api/flow/jobs', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scriptId, sceneIndex, prompt, provider, useReferenceImage, model: 'veo-3.1-fast', aspect, duration, resolution, dryRun: false, voiceProvider }),
+        body: pending ? undefined : JSON.stringify({ scriptId, sceneIndex, prompt, provider, useReferenceImage, model: 'veo-3.1-fast', aspect, duration, resolution, dryRun: false, voiceProvider }),
       });
       const data = await res.json() as FlowJobState & { error?: string };
       if (!res.ok) throw new Error(data.error || 'Flow job failed to start.');
@@ -327,20 +140,20 @@ function FlowVideoButton({ scriptId, sceneIndex, prompt, duration, aspect, provi
     const dl = await request(`/api/flow/downloads/${current.result.downloadId}`);
     if (!dl.ok) throw new Error('Flow download missing. The job must be done first.');
     await onImported(new Blob([await dl.blob()], { type: 'video/mp4' }));
-    if (!isVids) void loadCredits();
+    if (!usesWebVideo) void loadCredits();
     onNotice(`Scene ${sceneIndex + 1}: ${engine} video imported (${Math.round(current.result.bytes / 1024)} KB).`);
   }
 
   async function cancel() {
     if (!job || busy === false) return;
     try {
-      const cancelRequest = job.provider === 'google-vids' ? workspaceFetch : globalThis.fetch;
+      const cancelRequest = job.provider && job.provider !== 'google-flow' ? workspaceFetch : globalThis.fetch;
       const response = await cancelRequest(`/api/flow/jobs/${job.id}/cancel`, { method: 'POST' });
       if (!response.ok) throw new Error(`Could not cancel the ${engine} job.`);
       if (timer.current) clearInterval(timer.current);
       setBusy(false);
       setJob(null);
-      onNotice(`${job.provider === 'google-vids' ? 'Google Vids' : 'Flow'} job cancelled.`);
+      onNotice(`${videoProviderLabels[job.provider ?? 'google-flow']} job cancelled.`);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Cancel failed.');
     }
@@ -357,30 +170,30 @@ function FlowVideoButton({ scriptId, sceneIndex, prompt, duration, aspect, provi
           {aspect === 'portrait' ? '📱 9:16 Shorts' : '🖥️ 16:9 Landscape'}
         </span>
 
-        <div className="inline-flex rounded-lg bg-black/40 p-0.5 border border-white/10 text-xs">
+        {!isGemini && <div className="inline-flex rounded-lg bg-black/40 p-0.5 border border-white/10 text-xs">
           <button
             type="button"
             className={`rounded px-2 py-0.5 font-medium transition ${resolution === '720p' ? 'bg-indigo-600/50 text-indigo-100 shadow-sm' : 'text-gray-400 hover:text-white'}`}
             onClick={() => setResolution('720p')}
             title="Fast native 720p MP4 download (~50s)"
           >
-            {isVids ? '720p' : '720p Fast'}
+            {usesWebVideo ? '720p' : '720p Fast'}
           </button>
           <button
             type="button"
             className={`rounded px-2 py-0.5 font-medium transition ${resolution === '1080p' ? 'bg-purple-600/50 text-purple-100 shadow-sm' : 'text-gray-400 hover:text-white'}`}
             onClick={() => setResolution('1080p')}
-            title={isVids ? '1080p in Google Vids' : 'Flow AI Upscaled 1080p Full HD (~2 min)'}
+            title={usesWebVideo ? '1080p in Google Vids' : 'Flow AI Upscaled 1080p Full HD (~2 min)'}
           >
-            {isVids ? '1080p' : '1080p Upscaled'}
+            {usesWebVideo ? '1080p' : '1080p Upscaled'}
           </button>
-        </div>
+        </div>}
 
         {!running ? (
           <button type="button" disabled={disabled || busy} onClick={() => void start()}
             className="flex items-center gap-1.5 rounded bg-purple-500/25 px-2.5 py-1.5 text-xs font-semibold text-purple-100 hover:bg-purple-500/35 disabled:opacity-40"
             title={`Generate video with ${engine}${hasReference ? ' using the scene reference image' : ''}`}>
-            <Sparkles className="h-3.5 w-3.5 text-purple-300" /> Generate with {engine}
+            <Sparkles className="h-3.5 w-3.5 text-purple-300" /> {pending ? 'Resume video' : `Generate with ${engine}`}
           </button>
         ) : (
           <>
@@ -392,7 +205,7 @@ function FlowVideoButton({ scriptId, sceneIndex, prompt, duration, aspect, provi
         )}
       </div>
 
-      {!isVids && credits?.status === 'exhausted' && (
+      {!usesWebVideo && credits?.status === 'exhausted' && (
         <p className="text-[11px] text-amber-300">The saved balance is below the estimated cost. Flow checks the available credits for your selected model when generating.</p>
       )}
 
@@ -423,11 +236,12 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
   const [showAccountModal, setShowAccountModal] = useState(false);
   const [flowCredits, setFlowCredits] = useState<FlowCreditsState | null>(null);
   const media = script?.autoPilotSettings?.media;
-  const flowResolution = media?.flowResolution ?? '720p';
   const videoProvider = media?.videoProvider ?? 'google-flow';
   const vidsReference = media?.vidsUseReference ?? false;
-  const isVids = videoProvider === 'google-vids';
-  const videoEngine = isVids ? 'Google Vids' : 'Flow';
+  const usesWebVideo = videoProvider !== 'google-flow';
+  const isGemini = videoProvider === 'google-gemini';
+  const flowResolution = isGemini ? '720p' : media?.flowResolution ?? '720p';
+  const videoEngine = videoProviderLabels[videoProvider];
 
   async function saveVideoSettings(patch: Partial<AutoPilotSettings['media']>) {
     if (!script) return;
@@ -451,6 +265,9 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
 
   useEffect(() => {
     void loadFlowCredits();
+    const updateOnFocus = () => { void loadFlowCredits(); };
+    window.addEventListener('focus', updateOnFocus);
+    return () => window.removeEventListener('focus', updateOnFocus);
   }, [loadFlowCredits]);
 
   const [modelStatus, setModelStatus] = useState<'checking' | 'online' | 'offline' | 'starting' | 'stopping'>('checking');
@@ -683,7 +500,7 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
     if (!script || operation.current || !indices.length) return;
     const queue = indices.filter(index => Boolean(scenes[index]));
     if (!queue.length) return;
-    const videoRequest = isVids ? fetch : globalThis.fetch;
+    const videoRequest = usesWebVideo ? fetch : globalThis.fetch;
 
     operation.current = true;
     stopRequested.current = false;
@@ -705,8 +522,8 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
         return !hasImg && !hasRef;
       });
 
-      if (isVids && vidsReference && anyNeedsRef) throw new Error('Add an image to each queued scene or turn off scene references.');
-      if (!isVids && anyNeedsRef && !stopRequested.current) {
+      if (usesWebVideo && vidsReference && anyNeedsRef) throw new Error('Add an image to each queued scene or turn off scene references.');
+      if (!usesWebVideo && anyNeedsRef && !stopRequested.current) {
         const online = await refreshModelStatus();
         if (!online && !stopRequested.current) {
           if (imageProviderRef.current === 'google') {
@@ -727,7 +544,7 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
         const scene = scenes[index];
         setActiveVideoIndex(index);
 
-        if (!isVids && scene.mediaType !== 'video') {
+        if (!usesWebVideo && scene.mediaType !== 'video') {
           await toggleMediaType(index, 'video');
         }
 
@@ -737,7 +554,7 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
         );
         const hasExistingRef = Boolean(script.referenceFrames?.[index]?.url);
 
-        if (!isVids && !hasExistingImg && !hasExistingRef && !stopRequested.current) {
+        if (!usesWebVideo && !hasExistingImg && !hasExistingRef && !stopRequested.current) {
           setNotice(`Generating 2D cartoon reference frame for Scene ${index + 1}…`);
           try {
             const imgRes = await fetch('/api/generate/image', {
@@ -811,10 +628,10 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
           const dl = await videoRequest(`/api/flow/downloads/${jobResult.result.downloadId}`);
           if (!dl.ok) throw new Error(`Could not download the ${videoEngine} video for Scene ${index + 1}.`);
           const blob = await dl.blob();
-          if (isVids && scene.mediaType !== 'video') await toggleMediaType(index, 'video');
+          if (usesWebVideo && scene.mediaType !== 'video') await toggleMediaType(index, 'video');
           await importFlowBlob(blob, index);
           completed++;
-          if (!isVids) void loadFlowCredits();
+          void loadFlowCredits();
         } else if (jobResult.state === 'error') {
           throw new Error(`Scene ${index + 1}: ${jobResult.error || 'Flow generation failed.'}`);
         }
@@ -955,7 +772,7 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
                 {videoProviders.map(provider => <option key={provider} value={provider}>{videoProviderLabels[provider]}</option>)}
               </select>
               <button
-                disabled={Boolean(locked || !scenes.length || (!isVids && flowCredits?.status === 'exhausted'))}
+                disabled={Boolean(locked || !scenes.length)}
                 onClick={() => {
                   const targets = videoCount > 0
                     ? (missingVideos.length ? missingVideos : videoSceneIndices)
@@ -968,7 +785,7 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
                 <Film className="h-4 w-4 text-purple-300" />
                 <span>Generate all videos with {videoEngine} ({videoCount > 0 ? (missingVideos.length || videoCount) : scenes.length})</span>
               </button>
-              <div className="flex items-center ml-1 border-l border-purple-400/30 pl-1 pr-0.5">
+              {!isGemini && <div className="flex items-center ml-1 border-l border-purple-400/30 pl-1 pr-0.5">
                 <button
                   type="button"
                   disabled={locked}
@@ -987,7 +804,7 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
                 >
                   1080p
                 </button>
-              </div>
+              </div>}
             </div>
           )}
         </>}
@@ -1004,8 +821,8 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
           </span>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-white">{isVids ? 'Google Vids AI Video' : 'Google Flow AI Video'}</span>
-              {!isVids && <span className="rounded bg-purple-500/20 px-1.5 py-0.5 text-[10px] font-bold text-purple-300 border border-purple-500/30">
+              <span className="text-xs font-semibold text-white">{videoEngine} AI Video</span>
+              {!usesWebVideo && <span className="rounded bg-purple-500/20 px-1.5 py-0.5 text-[10px] font-bold text-purple-300 border border-purple-500/30">
                 {flowCredits?.tier || 'Flow'}
               </span>}
               <span className="inline-flex items-center gap-1 rounded bg-black/50 px-2 py-0.5 text-xs text-purple-200 border border-white/10 font-medium">
@@ -1013,10 +830,10 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
                 {flowCredits?.account || 'Account not synced'}
               </span>
             </div>
-            {isVids ? <p className="mt-0.5 text-[11px] text-gray-400">Uses your Google Vids quota. Completed clips are imported into their scenes.</p> : <p className="mt-0.5 text-[11px] text-gray-400">
+            {usesWebVideo ? <p className="mt-0.5 text-[11px] text-gray-400">Uses your {videoEngine} video allowance. Completed clips are imported into their scenes.</p> : <p className="mt-0.5 text-[11px] text-gray-400">
               {flowCredits?.source === 'flow' ? 'Last synced from Flow' : 'Estimated balance'}: <strong className="text-emerald-400 font-semibold">{flowCredits?.credits == null ? 'Not synced' : `${flowCredits.credits} credits`}</strong> · Costs depend on model and output settings · Quality: <strong className="text-purple-300">{flowResolution === '1080p' ? '1080p Upscaled' : '720p Fast'}</strong>
             </p>}
-            {isVids && <label className="mt-1 flex items-center gap-1.5 text-xs text-gray-300">
+            {usesWebVideo && <label className="mt-1 flex items-center gap-1.5 text-xs text-gray-300">
               <input type="checkbox" checked={vidsReference} disabled={locked} onChange={event => void saveVideoSettings({ vidsUseReference: event.target.checked })} />
               Use scene image as reference
             </label>}
@@ -1024,7 +841,7 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {!isVids && <button
+          {!usesWebVideo && <button
             type="button"
             onClick={() => void loadFlowCredits(true)}
             className="flex items-center gap-1 rounded-lg border border-white/10 bg-black/40 px-2.5 py-1.5 text-xs text-gray-300 hover:text-white hover:bg-white/5 transition"
@@ -1040,7 +857,7 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
             title="Switch Google Account or update credits"
           >
             <RefreshCw className="h-3.5 w-3.5 text-purple-300" />
-            {isVids ? 'Connect Google Account' : 'Switch Account'}
+            Google video accounts
           </button>
         </div>
       </div>
@@ -1200,6 +1017,7 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
           </div>
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-purple-500/30 bg-purple-500/10 p-2.5">
             <FlowVideoButton
+              key={`${script?.id ?? ''}:${index}:${videoProvider}`}
               scriptId={script!.id}
               sceneIndex={index}
               prompt={scene.videoPrompt || styleDnaPrompt}
@@ -1332,11 +1150,11 @@ export function MixedMediaContent({ script, onUpdate }: { script: Script | null;
         </article>;
       })}
     </div>
-    <FlowAccountModal
+    <GoogleVideoAccounts
       isOpen={showAccountModal}
       onClose={() => setShowAccountModal(false)}
-      credits={flowCredits}
-      onUpdated={() => void loadFlowCredits()}
+      defaultProvider={videoProvider}
+      onUpdated={loadFlowCredits}
     />
   </div>;
 }

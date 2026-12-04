@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import sharp from 'sharp';
 import { Router, type Request, type Response } from 'express';
 import { atomicJson } from '../services/accounts.js';
 import { containedFile, safeSegment } from '../services/paths.js';
@@ -13,6 +15,8 @@ import { getFlowMusicJob, listFlowMusicJobs, startFlowMusicGeneration } from '..
 import { flowMusicDownloadsDir } from '../services/flow-music/flow-music-profile.js';
 import { runMedia } from '../services/media-process.js';
 import { renderMovie } from '../services/movie-render.js';
+import { renderStudioIdent } from '../services/studio-ident.js';
+import { renderEpicMontage } from '../services/montage-render.js';
 
 type Cut = { state:'running'|'ready'|'error'; file?: string; seconds?: number; error?: string; review?: string };
 type Asset = { reference?: string; jobs?: string[]; approved?: string; review?: string };
@@ -43,7 +47,8 @@ function assertRevision(movie: Movie, req: Request) {
   if (movie.revision !== req.body?.revision) throw Object.assign(new Error('Movie changed. Reload before saving.'),{status:409});
 }
 function listShots(movie: Movie) { return movie.plan.scenes.flatMap(scene=>scene.shots); }
-const flowCreditsForShot = (shot: MovieShot) => shot.provider === 'google-vids' ? 0 : estimateFlowCost(shot.model, shot.duration);
+const needsVideoTake = (shot: MovieShot) => shot.mediaType !== 'still' && !shot.sourceShotId;
+const flowCreditsForShot = (shot: MovieShot) => !needsVideoTake(shot) || (shot.provider !== undefined && shot.provider !== 'google-flow') ? 0 : estimateFlowCost(shot.model, shot.duration);
 function scopeFile(movie: Movie, name: string) { return containedFile(generatedDir(),movie.id,name); }
 function withRoute(fn: (req:Request,res:Response)=>unknown) {
   return (req:Request,res:Response) => { void Promise.resolve().then(()=>fn(req,res)).catch(error=>{
@@ -54,14 +59,18 @@ function assetFor(map: Record<string,Asset>, key: string) {
   if (!Object.hasOwn(map,key)) Object.defineProperty(map,key,{value:{},enumerable:true,writable:true,configurable:true});
   return map[key];
 }
-function clearCuts(movie: Movie) { delete movie.cuts; clearExport(movie); }
+function clearCuts(movie: Movie) {
+  if (movie.plan.studioIdent && movie.cuts?.ident) movie.cuts={ident:movie.cuts.ident};
+  else delete movie.cuts;
+  clearExport(movie);
+}
 function clearExport(movie: Movie) { delete movie.export; if (movie.stage!=='development') movie.stage='production'; }
 function evidence(note: unknown) {
   if (typeof note !== 'string' || note.trim().length < 6 || note.length > 10000) throw Error('Record what was reviewed before approving.');
   return note.trim();
 }
 function details(movie: Movie) {
-  const jobs = flowJobsFor(movie.id).filter(job=>!job.dryRun).map(({id,sceneIndex,state,stage,progress,cost,error,result,provider})=>({id,sceneIndex,state,stage,progress,cost,error,provider,
+  const jobs = flowJobsFor(movie.id).filter(job=>!job.dryRun).map(({id,sceneIndex,state,stage,progress,cost,error,overseerCode,result,provider,googleAccount})=>({id,sceneIndex,state,stage,progress,cost,error,overseerCode,provider,googleAccount,
     url:result ? mediaUrl('flow/downloads/'+result.downloadId) : undefined}));
   const scores = Object.values(movie.cues).flatMap(asset=>asset.jobs || []).map(id=>{
     const job = getFlowMusicJob(id);
@@ -100,22 +109,22 @@ moviesRouter.put('/:id',withRoute((req,res)=>{
   assertRevision(movie,req);
   const plan=moviePlan.parse(req.body.plan);
   if (movie.stage!=='development') {
-    if (JSON.stringify({...plan,scenes:[],cues:[]}) !== JSON.stringify({...movie.plan,scenes:[],cues:[]})) throw Error('Core creative decisions are locked after production starts.');
+    if (!isDeepStrictEqual({...plan,scenes:[],cues:[]}, {...movie.plan,scenes:[],cues:[]})) throw Error('Core creative decisions are locked after production starts.');
     const oldShots=listShots(movie);
     const newShots=plan.scenes.flatMap(scene=>scene.shots);
     if (oldShots.length!==newShots.length || newShots.some((shot,i)=>shot.id!==oldShots[i].id || shot.dialogue!==oldShots[i].dialogue || shot.speaker!==oldShots[i].speaker)) throw Error('Approved shot order and dialogue are locked. Adjust edit ranges and direction.');
     for (const shot of newShots) {
       const old=oldShots.find(previous=>previous.id===shot.id)!;
-      const {in:_in,out:_out,rate:_rate,...direction}=shot;
-      const {in:_oi,out:_oo,rate:_or,...prior}=old;
-      if (JSON.stringify(direction)!==JSON.stringify(prior)) {
+      const directionFor=(value:MovieShot)=>Object.fromEntries(Object.entries(value).filter(([key])=>!['in','out','rate','sourceVolume','fadeOut'].includes(key)));
+      const direction=directionFor(shot), prior=directionFor(old);
+      if (!isDeepStrictEqual(direction, prior)) {
         const asset=assetFor(movie.shots,shot.id);
         delete asset.approved;
         if (shot.boardPrompt!==old.boardPrompt) delete asset.reference;
       }
     }
     for (const cue of plan.cues) if (movie.plan.cues.find(old=>old.id===cue.id)?.prompt!==cue.prompt) delete movie.cues[cue.id];
-    if (JSON.stringify(movie.plan)!==JSON.stringify(plan)) clearCuts(movie);
+    if (!isDeepStrictEqual(movie.plan, plan)) clearCuts(movie);
   }
   movie.plan=plan;
   res.json(details(save(movie)));
@@ -132,13 +141,35 @@ moviesRouter.post('/:id/actions',withRoute(async(req,res)=>{
   const cue=movie.plan.cues.find(c=>c.id===item);
   if (action==='start') {
     if (movie.stage!=='development') throw Error('Production already started.');
-    for (const shot of shots) if (shot.provider!=='google-vids' && shot.model==='veo-3.1-lite' && shot.duration!==8) throw Error('Veo 3.1 Lite requires 8-second shots.');
-    if (!movie.plan.topic.trim() || !movie.plan.story.trim() || !movie.plan.screenplay.trim() || !shots.length || movie.plan.scenes.some(s=>!s.shots.length) || shots.some(s=>!s.boardPrompt.trim() || !s.videoPrompt.trim())) throw Error('Save the topic, story, screenplay and storyboard directions first.');
+    for (const shot of shots) if (needsVideoTake(shot) && (shot.provider===undefined || shot.provider==='google-flow') && shot.model==='veo-3.1-lite' && shot.duration!==8) throw Error('Veo 3.1 Lite requires 8-second shots.');
+    if (!movie.plan.topic.trim() || !movie.plan.story.trim() || !movie.plan.screenplay.trim() || (!movie.plan.studioIdent && !shots.length) || movie.plan.scenes.some(s=>!s.shots.length) || shots.some(s=>!s.boardPrompt.trim() || !s.videoPrompt.trim())) throw Error('Save the topic, story, screenplay and storyboard directions first.');
     if (shots.reduce((n,s)=>n+flowCreditsForShot(s),0)>movie.plan.creditBudget) throw Error('The shot plan exceeds the approved Flow credit budget.');
     movie.stage='production';
     return res.json(details(save(movie)));
   }
   if (movie.stage==='development') throw Error('Approve the movie plan first.');
+  if (action==='ident-preview' || (action==='export' && movie.plan.studioIdent)) {
+    const ident=movie.plan.studioIdent;
+    if (!ident) throw Error('This project is not a studio logo opening.');
+    const preview=action==='ident-preview';
+    const cues=movie.plan.cues.filter(c=>c.start<ident.duration && c.gain>0);
+    if (!preview && !movie.previewApproved) throw Error('Review the visual opening preview first.');
+    if (!preview && (!cues.length || cues.some(c=>!movie.cues[c.id]?.approved))) throw Error('Generate, audition and approve the Flow Music signature before final export.');
+    const file='ident-'+randomUUID()+'.mp4';
+    const update=(cut:Cut)=>{
+      if(preview) movie.cuts={...movie.cuts,ident:cut};
+      else movie.export=cut;
+      save(movie);
+    };
+    working.add(key);
+    try { update({state:'running'}); } catch(error) {working.delete(key); throw error;}
+    const score=preview?[]:cues.map(c=>({file:scopeFile(movie,movie.cues[c.id].approved!),start:c.start,length:c.length,gain:c.gain,sourceIn:c.sourceIn}));
+    void renderStudioIdent(ident,scopeFile(movie,file),score).then(seconds=>{
+      if(!preview) movie.stage='review';
+      update({state:'ready',file,seconds});
+    },error=>update({state:'error',error:error.message})).catch(console.error).finally(()=>working.delete(key));
+    return res.status(202).json(details(movie));
+  }
   if (action==='export' || action==='scene-cut') {
     const sceneIndex=movie.plan.scenes.findIndex(s=>s.id===item);
     const scene=movie.plan.scenes[sceneIndex];
@@ -154,7 +185,7 @@ moviesRouter.post('/:id/actions',withRoute(async(req,res)=>{
     const source=cutShots.map(s=>({shot:s, file:scopeFile(movie,movie.shots[s.id].approved!)}));
     const score=cues.filter(c=>movie.cues[c.id]?.approved).map(c=>{
       const offsetInCue=Math.max(0,offset-c.start);
-      return {cue:{...c,start:Math.max(0,c.start-offset),length:c.length-offsetInCue},offset:offsetInCue,file:scopeFile(movie,movie.cues[c.id].approved!)};
+      return {cue:{...c,start:Math.max(0,c.start-offset),length:c.length-offsetInCue},offset:offsetInCue+(c.sourceIn ?? 0),file:scopeFile(movie,movie.cues[c.id].approved!)};
     });
     const file='cut-'+randomUUID()+'.mp4';
     const update=(cut:Cut)=>{
@@ -164,7 +195,8 @@ moviesRouter.post('/:id/actions',withRoute(async(req,res)=>{
     };
     working.add(key);
     try { update({state:'running'}); } catch(error) {working.delete(key); throw error;}
-    void renderMovie(source,score,scopeFile(movie,file)).then(seconds=>{
+    const render=movie.plan.studioMontage?renderEpicMontage(source,score,scopeFile(movie,file),movie.plan.studioMontage):renderMovie(source,score,scopeFile(movie,file));
+    void render.then(seconds=>{
       if(action==='export') movie.stage='review';
       update({state:'ready',file,seconds});
     },error=>update({state:'error',error:error.message})).catch(console.error).finally(()=>working.delete(key));
@@ -176,6 +208,12 @@ moviesRouter.post('/:id/actions',withRoute(async(req,res)=>{
     return res.json(details(save(movie)));
   }
   if (action==='preview' || action==='scene-review') {
+    if(movie.plan.studioIdent && action==='preview') {
+      const cut=movie.cuts?.ident;
+      if(cut?.state!=='ready') throw Error('Render and inspect the logo opening preview first.');
+      cut.review=evidence(note); movie.previewApproved=cut.review;
+      return res.json(details(save(movie)));
+    }
     const scene=movie.plan.scenes.find(s=>s.id===item);
     if (!scene?.shots.length || scene.shots.some(s=>!movie.shots[s.id]?.approved)) throw Error('Approve and review a complete representative scene.');
     const cut=movie.cuts?.[scene.id];
@@ -187,11 +225,38 @@ moviesRouter.post('/:id/actions',withRoute(async(req,res)=>{
     }
     return res.json(details(save(movie)));
   }
-  if (['board','video','take'].includes(action) && !shot) throw Error('Select a shot.');
+  if (['board','import-board','approve-board','video','take','reuse-take'].includes(action) && !shot) throw Error('Select a shot.');
   if (['music','cue','reuse-cue'].includes(action) && !cue) throw Error('Select a score cue.');
   working.add(key);
   try {
     switch(action) {
+      case 'reuse-take': {
+        const source=shot.sourceShotId ? movie.shots[shot.sourceShotId] : undefined;
+        if(!source?.approved || !fs.existsSync(scopeFile(movie,source.approved))) throw Error('Approve this cut\'s original moving take first.');
+        const asset=assetFor(movie.shots,item);asset.approved=source.approved;asset.review=evidence(note);
+        break;
+      }
+      case 'approve-board': {
+        if(shot.mediaType!=='still') throw Error('Approve a video take for moving shots.');
+        const asset=assetFor(movie.shots,item);
+        if(!asset.reference || !fs.existsSync(scopeFile(movie,asset.reference))) throw Error('Import or generate the image first.');
+        asset.review=evidence(note);asset.approved=asset.reference;
+        break;
+      }
+      case 'import-board': {
+        const data=req.body.data;
+        if(typeof data!=='string' || data.length>12*1024*1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw Error('Choose a PNG, JPEG or WebP image under 8 MB.');
+        const bytes=Buffer.from(data,'base64');
+        if(bytes.length>8*1024*1024) throw Error('Storyboard image exceeds 8 MB.');
+        const metadata=await sharp(bytes,{limitInputPixels:40_000_000}).metadata();
+        if(!['png','jpeg','webp'].includes(metadata.format||'')) throw Error('Choose a PNG, JPEG or WebP image.');
+        const file='board-import-'+randomUUID()+'.'+(metadata.format==='jpeg'?'jpg':metadata.format);
+        fs.mkdirSync(path.dirname(scopeFile(movie,file)),{recursive:true});
+        fs.writeFileSync(scopeFile(movie,file),bytes);
+        const asset=assetFor(movie.shots,item);
+        asset.reference=file; delete asset.approved;
+        break;
+      }
       case 'board': {
         const asset=assetFor(movie.shots,item);
         const prior=shots.slice(0,index).reverse().find(s=>s.speaker && s.speaker===shot.speaker && movie.shots[s.id]?.reference);
@@ -204,18 +269,18 @@ moviesRouter.post('/:id/actions',withRoute(async(req,res)=>{
         break;
       }
       case 'video': {
+        if(shot.mediaType==='still') throw Error('This is a still-image shot. Review and approve its image.');
+        if(shot.sourceShotId) throw Error('Use the approved source take for this alternate cut.');
         const asset=assetFor(movie.shots,item);
         if (!asset.reference) throw Error('Generate and inspect the board first.');
         const sceneId=movie.plan.scenes.find(scene=>scene.shots.some(s=>s.id===item))!.id;
         if (!movie.previewApproved && (!req.body.pilot || (movie.pilotScene && movie.pilotScene!==sceneId))) {
           throw Error('Finish and approve the chosen pilot scene before generating other scenes.');
         }
-        const balance=getFlowCreditsInfo().credits;
-        const cost=flowCreditsForShot(shot);
-        if (balance!==null && balance<cost) throw Error('Insufficient Google Flow credits.');
         const direction=movie.plan.characters.find(c=>c.name===shot.speaker)?.direction;
         const performance=shot.dialogue ? 'Only '+shot.speaker+' speaks. Deliver exactly this dialogue: '+JSON.stringify(shot.dialogue)+'. Preserve natural mouth articulation and location ambience.' : 'Silent performance with natural location ambience.';
-        const job=await startFlowJob({scriptId:movie.id,sceneIndex:index,prompt:[shot.videoPrompt,direction,performance,typeof note==='string'?note.slice(0,1200):'','No score or lettering.'].filter(Boolean).join('\n'),provider:shot.provider,model:shot.model,aspect:'landscape',duration:shot.duration,referenceImagePath:scopeFile(movie,asset.reference),dryRun:false,voiceProvider:'flow'},{episodeBudget:movie.plan.creditBudget,nativePerformance:true});
+        const artwork=shot.preserveArtwork?'Preserve the exact title lettering and sculpted artwork from the reference. No additional text or score.':'No score or lettering.';
+        const job=await startFlowJob({scriptId:movie.id,sceneIndex:index,prompt:[shot.videoPrompt,direction,performance,typeof note==='string'?note.slice(0,1200):'',artwork].filter(Boolean).join('\n'),provider:shot.provider,model:shot.model,aspect:'landscape',duration:shot.duration,referenceImagePath:scopeFile(movie,asset.reference),dryRun:false,voiceProvider:'flow'},{episodeBudget:movie.plan.creditBudget,nativePerformance:true});
         asset.jobs=[...new Set([...(asset.jobs||[]),job.id])];
         if (!movie.previewApproved) movie.pilotScene=sceneId;
         break;
@@ -240,11 +305,16 @@ moviesRouter.post('/:id/actions',withRoute(async(req,res)=>{
         break;
       }
       case 'reuse-cue': {
-        if (!movie.plan.cues.some(c=>c.id===take && c.id!==item)) throw Error('Select another cue to reuse.');
-        const previous=movie.cues[take];
+        const source=typeof req.body.sourceMovie==='string'?load(req.body.sourceMovie):movie;
+        if (!source.plan.cues.some(c=>c.id===take && (source.id!==movie.id || c.id!==item))) throw Error('Select another approved cue to reuse.');
+        const previous=source.cues[take];
         if (!previous?.approved) throw Error('Approve the source cue before reusing it.');
         const asset=assetFor(movie.cues,item);
         asset.approved=previous.approved;
+        if(source.id!==movie.id) {
+          fs.mkdirSync(path.dirname(scopeFile(movie,asset.approved)),{recursive:true});
+          fs.copyFileSync(scopeFile(source,previous.approved),scopeFile(movie,asset.approved));
+        }
         asset.review=evidence(note);
         break;
       }
@@ -265,7 +335,8 @@ moviesRouter.post('/:id/actions',withRoute(async(req,res)=>{
       }
       default: throw Error('Unknown movie action.');
     }
-    if (['board','take','cue','reuse-cue'].includes(action)) {
+    if(['board','import-board','take'].includes(action)) for(const alias of shots.filter(s=>s.sourceShotId===item)) {delete movie.shots[alias.id]?.approved;delete movie.shots[alias.id]?.review;}
+    if (['board','import-board','approve-board','take','reuse-take','cue','reuse-cue'].includes(action)) {
       if(action==='cue' || action==='reuse-cue') clearCuts(movie);
       else {
         const sceneId=movie.plan.scenes.find(scene=>scene.shots.some(s=>s.id===item))?.id;

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { chromium } from 'playwright';
 export function numberSetting(name: string, fallback: number, min: number, max: number) {
   const value = Number(process.env[name] ?? fallback);
   if (!Number.isInteger(value) || value < min || value > max) throw new Error(`${name} must be an integer from ${min} to ${max}`);
@@ -6,6 +7,12 @@ export function numberSetting(name: string, fallback: number, min: number, max: 
 }
 export function editingConfig() {
   const envBrowser = process.env.EDITING_BROWSER_EXECUTABLE;
+  let playwrightBrowser = '';
+  try {
+    playwrightBrowser = chromium.executablePath();
+  } catch {
+    playwrightBrowser = '';
+  }
   return {
     maxCalls: numberSetting('EDITING_MAX_PROVIDER_CALLS', 40, 1, 2000),
     providerTimeout: numberSetting('EDITING_PROVIDER_TIMEOUT_MS', 120000, 1000, 600000),
@@ -15,6 +22,7 @@ export function editingConfig() {
       envBrowser && fs.existsSync(envBrowser) ? envBrowser : '',
       '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
       '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+      playwrightBrowser,
       '/usr/bin/google-chrome', '/usr/bin/chromium',
       'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
       'C:/Program Files/Google/Chrome/Application/chrome.exe',

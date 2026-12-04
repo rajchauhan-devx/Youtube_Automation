@@ -1,8 +1,14 @@
 {
-  "name": "vite-react-typescript-starter",
+  "name": "mactube-studio",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
+  "os": [
+    "darwin"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
   "workspaces": [
     "packages/*"
   ],
@@ -11,6 +17,7 @@
     "short": "node scripts/produce-short.mjs",
     "dev:client": "vite",
     "dev:server": "npm run dev --prefix server",
+    "start": "NODE_ENV=production npm run start --prefix server",
     "setup:alignment": "node server/scripts/setup-alignment.mjs",
     "setup:presenter": "node server/scripts/setup-musetalk.mjs",
     "build:packages": "npm run build -w @tubeflow/editing-contracts && npm run build -w @tubeflow/video-composition",
@@ -18,20 +25,21 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "typecheck": "npm run build:packages && tsc --noEmit -p tsconfig.app.json",
-    "test:editing": "npm run build --prefix server && node --test --test-concurrency=1 tests/editing/*.test.mjs",
+    "test:editing": "npm run build --prefix server && node --import ./tests/isolated-workspace.mjs --test --test-concurrency=1 tests/editing/*.test.mjs",
     "test:editing:render": "npm run build --prefix server && node tests/editing/render-smoke.mjs",
     "test:editing:browser": "npm run build && npm run build --prefix server && node tests/editing/browser-smoke.mjs && node tests/editing/motion-browser.mjs",
     "test:editing:live": "npm run build --prefix server && node tests/editing/live-smoke.mjs",
     "test:alignment:live": "npm run build --prefix server && node tests/editing/alignment-live.mjs",
     "test:documentary:render": "npm run build --prefix server && node tests/editing/documentary-render.mjs",
     "test:documentary:live": "npm run build --prefix server && node tests/editing/documentary-live.mjs",
-    "test": "npm run build --prefix server && node --test --test-concurrency=1 server/tests/*.test.mjs tests/editing/*.test.mjs",
-    "test:server": "npm run build --prefix server && node --test --test-concurrency=1 server/tests/*.test.mjs",
+    "test": "npm run build --prefix server && node --import ./tests/isolated-workspace.mjs --test --test-concurrency=1 server/tests/*.test.mjs tests/editing/*.test.mjs",
+    "test:server": "npm run build --prefix server && node --import ./tests/isolated-workspace.mjs --test --test-concurrency=1 server/tests/*.test.mjs",
+    "test:startup": "node --test tests/startup.test.mjs",
     "flow:login": "npm run flow:login --prefix server",
     "build:all": "npm run typecheck && npm run build && npm run build --prefix server",
     "setup:loras": "node server/scripts/setup-channel-loras.mjs",
     "train:lora": "./artifacts/comfy-venv/bin/python server/scripts/train-channel-lora.py --prepare-datasets --train --channel all",
-    "test:motion:graphs": "npm run build --prefix server && node --test --test-concurrency=1 tests/editing/scene-graph*.test.mjs",
+    "test:motion:graphs": "npm run build --prefix server && node --import ./tests/isolated-workspace.mjs --test --test-concurrency=1 tests/editing/scene-graph*.test.mjs",
     "test:motion:browser": "npm run build && npm run build --prefix server && node tests/editing/scene-graph-browser.mjs"
   },
   "dependencies": {
@@ -47,8 +55,8 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "remotion": "^4.0.545",
-    "sharp": "0.35.4",
-    "zod": "4.6.5"
+    "sharp": "0.35.6",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^9.9.1",

@@ -21,20 +21,36 @@ test('Movie production saves the shot generator and budgets Flow credits separat
     method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   });
   try {
-    for (const provider of ['google-vids', 'google-flow']) {
+    for (const provider of ['google-vids', 'google-gemini', 'google-flow']) {
       const created = await request('', 'POST', { title: 'Video generator check' });
       assert.equal(created.status, 201);
       const draft = await created.json();
       const shot = { id: 'shot', speaker: '', dialogue: '', boardPrompt: 'A cloudy sky', videoPrompt: 'Clouds drift away slowly',
         provider, model: 'veo-3.1-fast', duration: 4, in: 0, out: 4, rate: 1 };
+      const alternate = { ...shot, id: 'alternate', sourceShotId: 'shot', provider: 'google-flow', model: 'veo-3.1-lite' };
+      const titleCard = { ...shot, id: 'card', mediaType: 'still', provider: 'google-flow', model: 'veo-3.1-lite', preserveArtwork: true };
       const plan = { ...draft.plan, creditBudget: 1, topic: 'A cloud', story: 'The sky clears', screenplay: 'Clouds disperse',
-        scenes: [{ id: 'scene', title: 'Opening', purpose: 'Establish location', shots: [shot] }] };
+        scenes: [{ id: 'scene', title: 'Opening', purpose: 'Establish location', shots: [shot, alternate, titleCard] }] };
       const saved = await request(`/${draft.id}`, 'PUT', { revision: draft.revision, plan });
       assert.equal(saved.status, 200);
       const movie = await saved.json();
       assert.equal(movie.plan.scenes[0].shots[0].provider, provider);
       const started = await request(`/${draft.id}/actions`, 'POST', { revision: movie.revision, action: 'start' });
-      assert.equal(started.status, provider === 'google-vids' ? 200 : 400);
+      assert.equal(started.status, provider === 'google-flow' ? 400 : 200);
+      if (provider !== 'google-vids') continue;
+      const production = await started.json();
+      const record = path.join(directory, 'accounts', 'default', 'profiles', 'long', 'movies', `${draft.id}.json`);
+      const stored = JSON.parse(await fs.readFile(record, 'utf8'));
+      stored.plan = Object.fromEntries(Object.entries(stored.plan).reverse());
+      stored.plan.scenes[0].shots[0] = Object.fromEntries(Object.entries(stored.plan.scenes[0].shots[0]).reverse());
+      stored.shots.shot = { approved: 'approved-take.mp4' };
+      stored.cuts = { scene: { state: 'ready', file: 'preview.mp4', review: 'Approved preview' } };
+      await fs.writeFile(record, JSON.stringify(stored));
+      const resaved = await request(`/${draft.id}`, 'PUT', { revision: production.revision, plan: production.plan });
+      assert.equal(resaved.status, 200);
+      const result = await resaved.json();
+      assert.equal(result.shots.shot.approved, 'approved-take.mp4');
+      assert.equal(result.cuts.scene.review, 'Approved preview');
     }
   } finally {
     server.closeAllConnections();

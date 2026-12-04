@@ -4,7 +4,7 @@ import { store } from './store.js';
 import { currentWorkspace } from './workspace.js';
 import { graphicsRenderRevision } from './render-graphics.js';
 
-export function readRenderMetadata(file: string): { resolution?: string; duration?: number; revision?: string } {
+export function readRenderMetadata(file: string): { resolution?: string; duration?: number; revision?: string; bgmTrack?: string; bgmAttribution?: string } {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { return {}; }
 }
 

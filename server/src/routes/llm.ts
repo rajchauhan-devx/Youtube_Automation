@@ -4,6 +4,7 @@ import { currentWorkspace } from '../services/workspace.js';
 import { Router } from 'express';
 import { isImageOnlyTemplate, parseScenePlan, spokenText, validateScenePlan, type ScenePlan } from '../services/scene-plan.js';
 import { chat, formatGeminiModel, getGeminiApiKey, geminiRequestTarget } from '../services/gemini.js';
+import { isAdcConfigured } from '../services/google-adc.js';
 import { generateLongScenePlan, longGenerationDuration } from '../services/long-script-generation.js';
 import { repairVisualPrompts } from '../services/visual-prompt-repair.js';
 import { store } from '../services/store.js';
@@ -36,7 +37,7 @@ llmRouter.post('/autopilot-topic', async (req, res) => {
   const provider = reasoningProvider(model);
   const openCode = isOpenCodeModel(model);
   const apiKey = provider === 'xkiro' ? process.env.XKIRO_API_KEY : provider === 'groq' ? process.env.GROQ_API_KEY : provider === 'openrouter' ? process.env.OPENROUTER_API_KEY : openCode ? process.env.OPENCODE_API_KEY : getApiKey(req);
-  if (!apiKey && !isLocalModel(model)) { res.status(401).json({ error: `Add your ${provider || (openCode ? 'OpenCode' : 'Gemini')} API key in Settings.` }); return; }
+  if (!apiKey && !isLocalModel(model) && !canUseGeminiAdc(model)) { res.status(401).json({ error: `Add your ${provider || (openCode ? 'OpenCode' : 'Gemini')} API key in Settings.` }); return; }
   const controller = new AbortController();
   const disconnect = () => controller.abort();
   res.on('close', disconnect);
@@ -90,7 +91,7 @@ llmRouter.post('/editing-plan', async (req, res) => {
   const provider = reasoningProvider(model);
   const label = isLocalModel(model) ? 'Ollama' : provider === 'groq' ? 'Groq' : provider === 'openrouter' ? 'OpenRouter' : provider === 'xkiro' ? 'Xkiro' : 'Gemini';
   const apiKey = provider === 'xkiro' ? process.env.XKIRO_API_KEY : provider === 'groq' ? process.env.GROQ_API_KEY : provider === 'openrouter' ? process.env.OPENROUTER_API_KEY : getApiKey(req);
-  if (!apiKey && !isLocalModel(model)) { res.status(401).json({ error: `Add your ${label} API key in server settings.` }); return; }
+  if (!apiKey && !isLocalModel(model) && !canUseGeminiAdc(model)) { res.status(401).json({ error: `Add your ${label} API key in server settings.` }); return; }
   try {
     const result = await planReliableEdit(apiKey || '', script.scenePlan, settings, script.generatedAudio?.[0]?.sync, model);
     if (JSON.stringify(store.getById<any>('scripts', script.id)?.scenePlan) !== JSON.stringify(script.scenePlan)) { res.status(409).json({ error: 'The scene plan changed. Request a new editing plan.' }); return; }
@@ -107,6 +108,12 @@ llmRouter.post('/editing-plan', async (req, res) => {
   }
 });
 
+function canUseGeminiAdc(model?: string): boolean {
+  if (process.env.GEMINI_USE_ADC !== 'true' || !isAdcConfigured()) return false;
+  if (!model) return true;
+  return !isLocalModel(model) && !isOpenCodeModel(model) && !reasoningProvider(model);
+}
+
 function getApiKey(req: any): string {
   return getGeminiApiKey(req.get('x-api-key'));
 }
@@ -114,7 +121,7 @@ function getApiKey(req: any): string {
 llmRouter.post('/chat', async (req, res) => {
   try {
     const apiKey = getApiKey(req);
-    if (!apiKey) {
+    if (!apiKey && !canUseGeminiAdc(req.body?.model)) {
       res.status(401).json({ error: 'Missing Gemini API key' });
       return;
     }
@@ -194,7 +201,7 @@ llmRouter.post('/extract', async (req, res) => {
 
 llmRouter.post('/repair-visual-prompts', async (req, res) => {
   const apiKey = getApiKey(req);
-  if (!apiKey) { res.status(401).json({ error: 'Missing Gemini API key' }); return; }
+  if (!apiKey && !canUseGeminiAdc(req.body?.model)) { res.status(401).json({ error: 'Missing Gemini API key' }); return; }
   const { rawText, prompt, model } = req.body || {};
   if (typeof rawText !== 'string' || typeof prompt !== 'string' || typeof model !== 'string' || !model.startsWith('gemini-')) {
     res.status(400).json({ error: 'A response, original prompt and Gemini model are required.' }); return;
@@ -257,7 +264,7 @@ llmRouter.post('/scene-analysis', async (req, res) => {
       return;
     }
 
-    if (!apiKey) {
+    if (!apiKey && !canUseGeminiAdc()) {
       res.json(generateFallback(count, duration));
       return;
     }
@@ -340,7 +347,7 @@ llmRouter.post('/research', async (req, res) => {
   const openCode = isOpenCodeModel(model);
   const provider = reasoningProvider(model);
   const apiKey = provider === 'xkiro' ? process.env.XKIRO_API_KEY : provider === 'groq' ? process.env.GROQ_API_KEY : provider === 'openrouter' ? process.env.OPENROUTER_API_KEY : openCode ? process.env.OPENCODE_API_KEY : getApiKey(req);
-  if (!apiKey && !local) {
+  if (!apiKey && !local && !canUseGeminiAdc(req.body?.model)) {
     res.status(401).json({ error: provider ? `Missing ${provider} API key in server settings` : openCode ? 'Missing OpenCode API key in server settings' : 'Missing Gemini API key' });
     return;
   }
@@ -379,7 +386,7 @@ llmRouter.post('/chat/stream', async (req, res) => {
   const openCode = isOpenCodeModel(req.body?.model);
   const provider = reasoningProvider(req.body?.model);
   const apiKey = provider === 'xkiro' ? process.env.XKIRO_API_KEY : provider === 'groq' ? process.env.GROQ_API_KEY : provider === 'openrouter' ? process.env.OPENROUTER_API_KEY : openCode ? process.env.OPENCODE_API_KEY : getApiKey(req);
-  if (!apiKey && !local) {
+  if (!apiKey && !local && !canUseGeminiAdc(req.body?.model)) {
     res.status(401).json({ error: provider ? `Missing ${provider} API key in server settings` : openCode ? 'Missing OpenCode API key in server settings' : 'Missing Gemini API key' });
     return;
   }
@@ -608,7 +615,7 @@ llmRouter.post('/chat/stream', async (req, res) => {
 llmRouter.post('/enhance-narration', async (req, res) => {
   try {
     const apiKey = getApiKey(req);
-    if (!apiKey) {
+    if (!apiKey && !canUseGeminiAdc()) {
       res.status(401).json({ error: 'Missing Gemini API key' });
       return;
     }

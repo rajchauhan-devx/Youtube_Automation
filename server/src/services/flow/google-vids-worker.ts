@@ -6,21 +6,35 @@ import { runMedia } from '../media-process.js';
 import { flowDownloadsDir } from './jobs.js';
 import { flowProfileDir } from './profile.js';
 import type { LiveRunInput } from './worker.js';
+import { prepareGoogleVideoClip } from './provider-clip.js';
+export { prepareGoogleVideoClip as prepareVidsClip } from './provider-clip.js';
+import { googleVideoProfiles, rememberVerifiedGoogleEmail, verifiedGoogleEmail } from './account-profiles.js';
+import { GoogleVideoAccountUnavailable } from './account-attempts.js';
+import { googleVidsHome, readGoogleAccountEmail } from '../../../scripts/google-video-identity.mjs';
 
-const HOME = 'https://docs.google.com/videos/u/0/?hl=en';
 const EDITOR = /^https:\/\/docs\.google\.com\/videos\/(?:u\/\d+\/)?d\/[^/]+\/edit/;
 const UI_TIMEOUT = 35_000;
 const GENERATION_TIMEOUT = 8 * 60_000;
 
-async function openComposer(context: BrowserContext, page: Page): Promise<Page> {
-  await page.goto(HOME, { waitUntil: 'domcontentloaded', timeout: UI_TIMEOUT });
-  if (new URL(page.url()).hostname === 'accounts.google.com') {
-    throw new Error('Google Vids needs Google sign-in. Connect the Google account in the studio, then close the sign-in window.');
+async function openComposer(page: Page, profileId: string): Promise<Page> {
+  const expected = verifiedGoogleEmail(profileId);
+  await page.goto(googleVidsHome(expected), { waitUntil: 'domcontentloaded', timeout: UI_TIMEOUT });
+  const landed = new URL(page.url());
+  if (landed.hostname === 'accounts.google.com' && /\/challenge\/|recaptcha/i.test(landed.pathname)) {
+    throw new Error('Finish Google’s account verification in the sign-in browser before retrying.');
+  }
+  if (landed.hostname === 'accounts.google.com') {
+    throw new GoogleVideoAccountUnavailable('AUTH_EXPIRED', 'Google Vids needs sign-in for this saved Google account.');
   }
   const create = page.getByRole('button', { name: /Create AI videos/i });
   await create.waitFor({ timeout: UI_TIMEOUT }).catch(() => {
-    throw new Error('“Create AI videos” is unavailable. Check that this Google account has access to AI video in Vids.');
+    throw new GoogleVideoAccountUnavailable('ACCOUNT_ACCESS', '“Create AI videos” is unavailable for this Google account.');
   });
+  const account = await readGoogleAccountEmail(page);
+  if (!account || (expected && account !== expected)) {
+    throw new GoogleVideoAccountUnavailable('AUTH_EXPIRED', 'Google Vids could not verify the selected Google account. Reconnect it from the account picker.');
+  }
+  rememberVerifiedGoogleEmail(profileId, account);
   const opened = Promise.race([
     page.waitForEvent('popup', { timeout: UI_TIMEOUT }),
     page.waitForURL(EDITOR, { timeout: UI_TIMEOUT }).then(() => page),
@@ -96,20 +110,26 @@ export async function configureVidsComposer(page: Page, input: Pick<LiveRunInput
   return panel.getByRole('button', { name: 'Generate', exact: true });
 }
 
+function quotaNotice(page: Page) {
+  return page.getByText(/^(?:you(?:['’]ve| have) reached (?:your|the) (?:daily |monthly )?(?:video |generation )?limit|video generation quota exceeded|no more video (?:generations|clips))/i).first();
+}
+
 async function waitForGeneratedClip(page: Page, signal: AbortSignal): Promise<Locator> {
   // Wait for our new Vid's generated result. Gallery examples never match this label.
   const result = page.getByRole('button', { name: /^Generated video:/i });
   const insert = page.getByRole('button', { name: 'Insert', exact: true });
-  const failure = page.getByText(/reached (?:your|the) (?:video |generation )?limit|quota exceeded|no more video (?:generations|clips)|video generation failed|couldn.t generate (?:your|the) video|try a different prompt/i);
+  const failure = page.getByText(/video generation failed|couldn.t generate (?:your|the) video|try a different prompt/i);
   const deadline = Date.now() + GENERATION_TIMEOUT;
   while (Date.now() < deadline) {
     signal.throwIfAborted();
-    if (await failure.first().isVisible()) throw new Error((await failure.first().innerText()).trim());
     if (await result.isVisible()) {
       if (!await insert.isVisible()) await result.hover();
       await insert.waitFor({ timeout: UI_TIMEOUT });
       return insert;
     }
+    const quota = quotaNotice(page);
+    if (await quota.isVisible()) throw new GoogleVideoAccountUnavailable('INSUFFICIENT_CREDITS', (await quota.innerText()).trim(), true);
+    if (await failure.first().isVisible()) throw new Error((await failure.first().innerText()).trim());
     await delay(1000, undefined, { signal });
   }
   throw new Error('Google Vids did not finish in time. Open the saved Google Vids document to check the submitted clip.');
@@ -129,26 +149,6 @@ export async function exportVidsDocument(page: Page, target: string) {
   await download.saveAs(target);
 }
 
-export async function prepareVidsClip(source: string, destination: string, input: Pick<LiveRunInput, 'aspect' | 'resolution' | 'duration' | 'signal'>) {
-  const probed = JSON.parse(await runMedia('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_streams', '-of', 'json', source], input.signal));
-  const stream = probed.streams?.[0];
-  const requestedSeconds = input.duration ?? 8;
-  const height = input.resolution === '1080p' ? 1080 : 720;
-  const width = height * 16 / 9;
-  const [outWidth, outHeight] = input.aspect === 'portrait' ? [height, width] : [width, height];
-  if (!stream?.height || !stream?.width || !Number.isFinite(Number(stream.duration)) || Number(stream.duration) < requestedSeconds - 0.15) {
-    throw new Error('Google Vids exported a clip shorter than the requested duration or with no playable picture.');
-  }
-  if (Math.abs(stream.width / stream.height - outWidth / outHeight) > 0.015) {
-    throw new Error('The downloaded Google Vids document has the wrong aspect ratio.');
-  }
-  // A blank Vid has a five-second scene. Trim its trailing canvas for shorter generations.
-  await runMedia('ffmpeg', ['-hide_banner', '-v', 'error', '-xerror', '-y', '-i', source, '-map', '0:v:0', '-map', '0:a:0?',
-    '-t', String(requestedSeconds), '-vf', `scale=${outWidth}:${outHeight}:flags=lanczos,setsar=1`,
-    '-c:v', 'libx264', '-preset', 'fast', '-crf', '17', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k',
-    '-movflags', '+faststart', destination], input.signal);
-}
-
 export async function runGoogleVidsGeneration(input: LiveRunInput): Promise<{ filePath: string; bytes: number }> {
   const { chromium } = await import('playwright');
   const output = flowDownloadsDir();
@@ -163,13 +163,13 @@ export async function runGoogleVidsGeneration(input: LiveRunInput): Promise<{ fi
   input.signal.addEventListener('abort', abort, { once: true });
   try {
     input.onStage('Opening Google Vids with the saved Google session', 8);
-    context = await chromium.launchPersistentContext(flowProfileDir(), {
+    context = await chromium.launchPersistentContext(flowProfileDir(input.profileId), {
       channel: process.env.FLOW_BROWSER_CHANNEL || (process.platform === 'win32' ? 'msedge' : undefined),
       locale: 'en-US', viewport: { width: 1366, height: 900 },
       headless: process.env.VIDS_HEADLESS === 'true', acceptDownloads: true, timeout: UI_TIMEOUT,
     });
     input.signal.throwIfAborted();
-    const page = await openComposer(context, await context.newPage());
+    const page = await openComposer(context.pages()[0] || await context.newPage(), input.profileId ?? googleVideoProfiles().activeId);
     editorUrl = new URL(page.url()).origin + new URL(page.url()).pathname;
     input.logStep({ step: 'Google Vids draft created', at: new Date().toISOString(), detail: editorUrl });
     const title = page.getByRole('textbox', { name: 'Rename', exact: true });
@@ -183,6 +183,7 @@ export async function runGoogleVidsGeneration(input: LiveRunInput): Promise<{ fi
     }
     const generate = await configureVidsComposer(page, { ...input, referenceImagePath });
     input.signal.throwIfAborted();
+    if (await quotaNotice(page).isVisible()) throw new GoogleVideoAccountUnavailable('INSUFFICIENT_CREDITS', 'Google Vids has reached its video generation limit.');
     input.onStage('Submitting one Google Vids generation', 45);
     await generate.click();
     input.onStage('Google Vids is generating the scene', 55);
@@ -192,7 +193,7 @@ export async function runGoogleVidsGeneration(input: LiveRunInput): Promise<{ fi
     input.onStage('Downloading the Google Vids MP4 export', 80);
     await exportVidsDocument(page, raw);
     input.onStage('Checking the clip and preparing it for import', 93);
-    await prepareVidsClip(raw, staging, input);
+    await prepareGoogleVideoClip(raw, staging, input);
     const { size } = await fs.stat(staging);
     if (size <= 8192) throw new Error('Google Vids exported an unexpectedly small MP4.');
     input.signal.throwIfAborted();
@@ -200,6 +201,7 @@ export async function runGoogleVidsGeneration(input: LiveRunInput): Promise<{ fi
     return { filePath, bytes: size };
   } catch (error) {
     if (input.signal.aborted) throw new DOMException('Google Vids job cancelled.', 'AbortError');
+    if (error instanceof GoogleVideoAccountUnavailable) throw error;
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(`Google Vids: ${reason}${editorUrl ? ` Draft: ${editorUrl}` : ''}`);
   } finally {

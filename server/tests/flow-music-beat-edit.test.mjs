@@ -233,7 +233,7 @@ test('motion style emits huge per-word reel events with heartbeat beat pulses', 
   }
 
   assert.ok(text.includes('\\fscx1'), 'entrance pop uses scale > 100');
-  assert.ok(text.includes('\\t(0,80,\\fscx100\\fscy100\\blur0)'), 'entrance settles back to rest with blur clear');
+  assert.ok(text.includes('\\t(0,60,\\fscx100\\fscy100)'), 'entrance settles quickly with sharp lettering');
   const pulseCount = (text.match(/\\t\(/g) || []).length;
   assert.ok(pulseCount >= 8, `expected >=8 heartbeat pulses, got ${pulseCount}`);
   const colors = new Set();
@@ -245,7 +245,7 @@ test('motion style emits huge per-word reel events with heartbeat beat pulses', 
   const longPath = path.join(tmpDir, 'motion_long.ass');
   buildBeatKaraokeAssSubtitles({ scenes, analysis, options, filePath: longPath, format: 'long' });
   const longText = fs.readFileSync(longPath, 'utf8');
-  assert.ok(longText.includes('Style: MotionWord,Nirmala UI,72,'), 'long format motion style is 72px');
+  assert.ok(longText.includes('Style: MotionWord,Nirmala UI,68,'), 'long format motion style is 68px');
   assert.ok(longText.includes('\\fs'), 'long words get a smaller size override so they never overflow');
 });
 
@@ -460,25 +460,32 @@ test('re-render pipeline with reuseImages: true preserves existing keyframes and
   const { startFlowVideoPipeline, getFlowVideoJob } = await import('../dist/services/flow-music/flow-music-video-service.js');
   const { flowMusicDownloadsDir } = await import('../dist/services/flow-music/flow-music-profile.js');
 
-  const trackPath = path.join(tmpDir, 'click_120.mp3');
+  const trackPath = path.join(tmpDir, 're-render-click.mp3');
+  await makeClickTrack(trackPath, 4);
   setSongApproval('rerender_test_1', true, trackPath, 'Test');
 
   const outDir = path.join(flowMusicDownloadsDir(), 'videos');
   fs.mkdirSync(outDir, { recursive: true });
-  const dummyImg = path.join(outDir, 'prev_job_scene_0.png');
+  const dummyImg = path.join(outDir, 'prev_job_shorts_scene_0.png');
+  const widescreenImg = path.join(outDir, 'prev_job_long_scene_0.png');
+  const unrelatedImg = path.join(outDir, 'unrelated_scene_0.png');
   await sharp({
-    create: { width: 1280, height: 720, channels: 3, background: { r: 80, g: 20, b: 20 } },
+    create: { width: 720, height: 1280, channels: 3, background: { r: 80, g: 20, b: 20 } },
   }).png().toFile(dummyImg);
+  await fs.promises.writeFile(widescreenImg, await makeTexturedPng(1280, 720));
+  await fs.promises.copyFile(dummyImg, unrelatedImg);
+  fs.utimesSync(unrelatedImg, Date.now()/1000 + 5, Date.now()/1000 + 5);
 
   const scenes = [{ line: 'Re-render Beat Test', caption: 'Re-render Beat Test', duration: 4, effect: 'zoom-in', prompt: 'test' }];
   const job = await startFlowVideoPipeline('rerender_test_1', {
     scenes,
+    lyrics: 'Re-render Beat Test',
     duration: 4,
     songUrl: trackPath,
     videoFormat: 'both',
     beatEdit: { subtitleStyle: 'motion', intensity: 'hype' },
     reuseImages: true,
-    existingImages: [{ filename: 'prev_job_scene_0.png' }],
+    existingImages: [{ filename: path.basename(dummyImg) }],
   });
 
   assert.ok(job.id, 'job started successfully');
@@ -499,13 +506,16 @@ test('re-render pipeline with reuseImages: true preserves existing keyframes and
   assert.ok(fs.existsSync(status.shortsPath), 'shorts video rendered with reused keyframe');
   assert.ok(fs.existsSync(status.longPath), 'long video rendered with reused keyframe');
   assert.equal(status.images.length, 1, 'job images array populated');
+  assert.deepEqual(fs.readFileSync(path.join(outDir, `${job.id}_shorts_scene_0.png`)), fs.readFileSync(dummyImg));
+  assert.deepEqual(fs.readFileSync(path.join(outDir, `${job.id}_long_scene_0.png`)), fs.readFileSync(widescreenImg));
 });
 
 test('videoFormat: "shorts" renders only portrait 9:16 video and skips long video', async () => {
   const { startFlowVideoPipeline, getFlowVideoJob } = await import('../dist/services/flow-music/flow-music-video-service.js');
   const { flowMusicDownloadsDir } = await import('../dist/services/flow-music/flow-music-profile.js');
 
-  const trackPath = path.join(tmpDir, 'click_120.mp3');
+  const trackPath = path.join(tmpDir, 'portrait-click.mp3');
+  await makeClickTrack(trackPath, 4);
   setSongApproval('format_shorts_only', true, trackPath, 'Test');
 
   const outDir = path.join(flowMusicDownloadsDir(), 'videos');
@@ -517,6 +527,7 @@ test('videoFormat: "shorts" renders only portrait 9:16 video and skips long vide
   const scenes = [{ line: 'Shorts only test', caption: 'Shorts only test', duration: 4, effect: 'zoom-in', prompt: 'test' }];
   const job = await startFlowVideoPipeline('format_shorts_only', {
     scenes,
+    lyrics: 'Shorts only test',
     duration: 4,
     songUrl: trackPath,
     videoFormat: 'shorts',

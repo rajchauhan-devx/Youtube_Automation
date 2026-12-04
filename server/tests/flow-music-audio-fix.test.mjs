@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
+import { mockFlowMusicVocals } from './fixtures/flow-music-vocals.mjs';
 
 function decodePcm16(audioPath) {
   return new Promise((resolve, reject) => {
@@ -40,7 +41,7 @@ function measureWindow(samples, startSample, endSample) {
   return { rms: Math.sqrt(sumSq / count), peak };
 }
 
-test('synthesizeFullSongTrack produces clean non-clipping instrumental intro and clear vocals across duration', async () => {
+test('synthesizeFullSongTrack produces clean non-clipping instrumental intro and clear vocals across duration', async (t) => {
   const { synthesizeFullSongTrack, probeAudioDuration } = await import(
     '../dist/services/flow-music/song-synthesizer.js'
   );
@@ -49,6 +50,7 @@ test('synthesizeFullSongTrack produces clean non-clipping instrumental intro and
   const outMp3 = path.join(tmpDir, 'clean_song.mp3');
 
   try {
+    mockFlowMusicVocals(t, tmpDir);
     const res = await synthesizeFullSongTrack(
       {
         enabled: true,
@@ -96,7 +98,7 @@ test('synthesizeFullSongTrack produces clean non-clipping instrumental intro and
   }
 });
 
-test('startFlowMusicGeneration skips landing-page demo clip when logged out and uses clean local synthesis when ComfyUI disabled', async () => {
+test('startFlowMusicGeneration skips landing-page demo clip when logged out and uses clean local synthesis when ComfyUI disabled', async (t) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-worker-fix-'));
   const origFlowDir = process.env.FLOW_MUSIC_DATA_DIR;
   const origDisableComfy = process.env.FLOW_MUSIC_DISABLE_COMFY;
@@ -107,6 +109,7 @@ test('startFlowMusicGeneration skips landing-page demo clip when logged out and 
   process.env.FLOW_MUSIC_DISABLE_PLAYWRIGHT = '1';
 
   try {
+    mockFlowMusicVocals(t, tmpDir);
     const { startFlowMusicGeneration, getFlowMusicJob } = await import(
       '../dist/services/flow-music/flow-music-worker.js'
     );

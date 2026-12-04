@@ -42,5 +42,5 @@ test('actionToShotIndex maps semantic actions to 16-shot film index', () => {
   assert.equal(actionToShotIndex('casing_travel'), 14);
   assert.equal(actionToShotIndex('bop_clamp'), 15);
   assert.equal(actionToShotIndex('pump_jack'), 16);
-  assert.equal(actionToShotIndex('unknown_action'), 1);
+  assert.throws(() => actionToShotIndex('unknown_action'), /Unsupported Blender action/);
 });

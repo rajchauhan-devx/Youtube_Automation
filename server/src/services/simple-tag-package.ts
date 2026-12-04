@@ -651,11 +651,11 @@ export function parseSimpleTagPackage(
   // 5. Extract Motion Graphics Metadata (<metadata[N]>, <motion_graphic[N]>, or <overlay[N]>) — optional, never throws
   const motionMetadata: any[] = [];
   const cleanForMotion = text.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, '');
-  const metadataRegex = /<(?:metadata|motion_graphic|overlay)(?:\[(\d+)\]|(\d+))?[^>]*>([\s\S]*?)<\/(?:metadata|motion_graphic|overlay)(?:\[\d+\]|\d+)?\s*>/gi;
+  const metadataRegex = /<((?:metadata|motion_graphic|overlay)(?:\[(\d+)\]|(\d+))?)(?:\s[^>]*)?>([\s\S]*?)<\/\1\s*>/gi;
   let metaIdx = 1;
   for (const m of cleanForMotion.matchAll(metadataRegex)) {
-    const raw = m[3].trim();
-    const tagNumStr = m[1] !== undefined ? m[1] : m[2];
+    const raw = m[4].trim();
+    const tagNumStr = m[2] ?? m[3];
     const tagNum = tagNumStr !== undefined ? Number(tagNumStr) : undefined;
     if (raw.startsWith('{')) {
       const sceneNum = tagNum;

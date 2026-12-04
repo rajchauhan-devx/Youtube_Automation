@@ -13,17 +13,19 @@ export async function renderMovie(shots: ShotSource[], score: CueSource[], targe
     for (const [index,{shot,file}] of shots.entries()) {
       const info = JSON.parse(await runMedia('ffprobe',['-v','error','-show_entries','stream=codec_type:format=duration','-of','json',file]));
       const available = Number(info.format?.duration);
-      if (shot.out>available+0.15) throw Error('The out point exceeds the available take for '+shot.id+'.');
+      const still=shot.mediaType==='still';
+      if (!still && shot.out>available+0.15) throw Error('The out point exceeds the available take for '+shot.id+'.');
       const hasAudio=info.streams.some((s:{codec_type:string})=>s.codec_type==='audio');
       if (!hasAudio && shot.dialogue) throw Error('The selected take is missing spoken audio for '+shot.id+'.');
       const length=(shot.out-shot.in)/shot.rate;
+      const fade=shot.fadeOut ? ',fade=t=out:st='+(length-shot.fadeOut)+':d='+shot.fadeOut : '';
       seconds+=length;
       if (seconds>3600) throw Error('The edited movie exceeds one hour.');
-      await ffmpeg(['-ss',String(shot.in),'-t',String(shot.out-shot.in),'-i',file,
+      await ffmpeg([...(still?['-loop','1','-framerate','24']:['-ss',String(shot.in)]),'-t',String(shot.out-shot.in),'-i',file,
         ...(!hasAudio?['-f','lavfi','-i','anullsrc=r=48000:cl=stereo']:[]),
         '-map','0:v:0','-map',hasAudio?'0:a:0':'1:a:0',
-        '-vf','setpts=PTS/'+shot.rate+',scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,tpad=stop_mode=clone:stop_duration=0.2',
-        '-af','atempo='+shot.rate+',apad','-t',String(length),
+        '-vf','setpts=PTS/'+shot.rate+',scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,tpad=stop_mode=clone:stop_duration=0.2'+fade,
+        '-af','atempo='+shot.rate+',volume='+(shot.sourceVolume ?? 1)+',apad','-t',String(length),
         '-c:v','libx264','-preset','fast','-crf','18','-pix_fmt','yuv420p','-ar','48000','-ac','2','-c:a','pcm_s16le','shot-'+index+'.mkv']);
     }
     fs.writeFileSync(path.join(work,'concat.txt'),shots.map((_,i)=>"file 'shot-"+i+".mkv'").join('\n'));

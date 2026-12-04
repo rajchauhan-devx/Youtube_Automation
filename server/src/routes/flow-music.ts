@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { spawn, execSync, type ChildProcess } from 'node:child_process';
+import { spawn, execSync, execFileSync, type ChildProcess } from 'node:child_process';
 import {
   flowMusicProfileDir,
   getFlowMusicAccount,
@@ -92,6 +92,28 @@ function killActiveLogin(): void {
     } catch {}
     try { fs.unlinkSync(pidFile); } catch {}
   }
+}
+
+// Release the login browser's persistent profile after its account is saved.
+// Never remove Chromium locks while a login helper still owns the profile.
+export async function finishFlowMusicLogin(): Promise<void> {
+  if (!isLoginActive()) return;
+  if (getFlowMusicAccount().status !== 'ok') throw Error('Finish signing in to Flow Music before generating.');
+  const pidFile = path.join(path.dirname(flowMusicProfileDir()), 'login.pid');
+  const pid = activeLoginChild?.pid ?? (fs.existsSync(pidFile) ? Number(fs.readFileSync(pidFile, 'utf8').trim()) : 0);
+  if (!pid || !Number.isSafeInteger(pid) || pid <= 1) throw Error('Close the Flow Music login window before generating.');
+  const command = execFileSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' });
+  if (!command.includes('flow-music-login.mjs')) throw Error('Close the Flow Music login window before generating; its saved process has changed.');
+  process.kill(pid, 'SIGTERM');
+  for (let attempt = 0; attempt < 30; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    try { process.kill(pid, 0); } catch {
+      activeLoginChild = null;
+      if (fs.existsSync(pidFile)) fs.unlinkSync(pidFile);
+      return;
+    }
+  }
+  throw Error('Flow Music login window is still closing. Wait for it to close before generating.');
 }
 
 export const flowMusicRouter = Router();

@@ -1,6 +1,6 @@
 # Direct a movie in Antigravity
 
-Open **Movies** in the app under the requested channel. The tab contains the production checklist and controls for development, Video Takes, Flow Music, and the timeline. Select Google Flow or Google Vids for each shot. Use the selected Antigravity model to direct the movie and inspect the actual media. Use the app to run approved production, save progress, and export.
+Open **Movies** in the app under the requested channel. The tab contains the production checklist and controls for development, Video Takes, Flow Music, and the timeline. Select Google Flow, Google Vids, or Gemini for each shot. Use the selected Antigravity model to direct the movie and inspect the actual media. Use the app to run approved production, save progress, and export.
 
 ## Develop
 
@@ -11,6 +11,16 @@ Discuss the topic, story ending, screenplay, cast, exact dialogue, locations, vi
 Save and start the plan. Pick a representative scene and use its pilot flag for the first video jobs. Render and inspect the assembled scene before approving it. For later scenes continue with the same cast and reference direction. Inspect each clip for relevant visual and audio defects. Check exact dialogue, pronunciation, apparent voice identity, lip movement, look direction, costumes, entrances and reactions. Generate a targeted retake only when the filmed result materially fails. Keep successful takes. For slow motion use a silent shot or a visual beat after the spoken line. The timeline can trim and retime clips.
 
 Generate the main theme and any scene cues in Flow Music. Audition the actual takes. Reject soundtrack fallbacks when the project calls for Google Flow Music. Set each cue's entry time and length relative to the movie, balance gain, and review the score against the actors' voices. Render and approve each scene preview before the full export. Watch and listen to the final MP4 from start to finish, save review notes, and deliver the local video. Publishing requires a separate request.
+
+## Google video accounts
+
+Open **Google video accounts** in Movies or the video generation workspace. The original browser stays available as the first profile. Use **Add Google account** for each additional account, finish sign-in in the browser, and wait for its email to appear in the studio before closing the window. Choose Flow, Google Vids, or Gemini to open that service during sign-in. Each added account has its own saved profile and Flow balance. All three video generators reuse the selected profile. Check that the account can open the AI generation tools you plan to use.
+
+With **Use another saved account when unavailable** enabled, the studio tries another verified sign-in if the selected account lacks access or credits before submission. A confirmed Vids or Gemini quota rejection can also move to the next account. If all candidates are unavailable, reconnect or select an eligible account and choose **Resume take**. The job retains its ID. If a provider may have accepted a submission, inspect its result before considering a retake.
+
+### Gemini video
+
+Gemini uses the web app’s video allowance on your connected Google account. The account needs access to **Create video**. The studio accepts 3–10 second Gemini requests and imports validated 720p clips. For vertical clips, use a portrait reference when Gemini does not expose its aspect ratio control. Gemini may use a shared Google One top-up balance according to your account settings.
 
 ## Resume and control the studio
 

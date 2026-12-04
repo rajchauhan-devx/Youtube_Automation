@@ -14,6 +14,7 @@ import {
   Clapperboard,
 } from 'lucide-react';
 import { Field } from '../layout/Field';
+import { FreeToUseMusicPicker, type MusicTrackOption } from '../editor/FreeToUseMusicPicker';
 import type { Section, Script, GeneratedImage } from '../../data';
 import { parseJsonResponse, copyTextToClipboard } from '../../lib/safe';
 
@@ -53,7 +54,7 @@ export function ExportTab({
   const [colorGrade, setColorGrade] = useState('auto');
   const [enableVignette, setEnableVignette] = useState(true);
   const [enableSfx, setEnableSfx] = useState(true);
-  const [availableTracks, setAvailableTracks] = useState<{ id: string; name: string; mood: string }[]>([]);
+  const [availableTracks, setAvailableTracks] = useState<MusicTrackOption[]>([]);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -525,6 +526,16 @@ export function ExportTab({
                   </option>
                 ))}
               </select>
+              <div className="mt-2">
+                <FreeToUseMusicPicker
+                  disabled={rendering}
+                  selectedTrack={availableTracks.find((t) => t.id === bgmTrack)}
+                  onSelectTrack={(track, allTracks) => {
+                    if (allTracks.length > 0) setAvailableTracks(allTracks);
+                    setBgmTrack(track.id);
+                  }}
+                />
+              </div>
             </Field>
 
             {bgmTrack !== 'none' && (

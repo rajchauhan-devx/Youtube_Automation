@@ -16,6 +16,9 @@ export interface MusicTrack {
   mood: string;
   path: string;
   duration?: number;
+  artist?: string;
+  attribution?: string;
+  source?: 'builtin' | 'freetouse';
 }
 
 const DEFAULT_TRACKS: { id: string; name: string; mood: string; synthExpr: string }[] = [
@@ -111,15 +114,51 @@ export function listMusicTracks(): MusicTrack[] {
     const id = path.basename(file, ext);
     const matched = DEFAULT_TRACKS.find((t) => t.id === id);
 
+    let meta: Partial<MusicTrack> = {};
+    const metaPath = path.join(MUSIC_DIR, `${id}.json`);
+    if (fs.existsSync(metaPath)) {
+      try {
+        meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+      } catch {
+        // ignore invalid sidecar metadata
+      }
+    }
+
     tracks.push({
       id,
-      name: matched ? matched.name : id.replace(/[-_]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
-      mood: matched ? matched.mood : 'neutral',
+      name: meta.name || (matched ? matched.name : id.replace(/[-_]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())),
+      mood: meta.mood || (matched ? matched.mood : 'neutral'),
       path: path.join(MUSIC_DIR, file),
+      ...(typeof meta.duration === 'number' ? { duration: meta.duration } : {}),
+      ...(meta.artist ? { artist: meta.artist } : {}),
+      ...(meta.attribution ? { attribution: meta.attribution } : {}),
+      source: meta.source || 'builtin',
     });
   }
 
   return tracks;
+}
+
+export function resolveMusicAttribution(trackIdOrPath?: string | null): string | undefined {
+  if (!trackIdOrPath || trackIdOrPath === 'none' || trackIdOrPath === 'auto' || trackIdOrPath === 'ai') {
+    return undefined;
+  }
+  const normalized = path.basename(trackIdOrPath, path.extname(trackIdOrPath)).toLowerCase();
+  const track = listMusicTracks().find(
+    (t) => t.id.toLowerCase() === normalized || t.path.toLowerCase() === trackIdOrPath.toLowerCase()
+  );
+  return track?.attribution;
+}
+
+export function appendMusicAttribution(description: string, attribution?: string): string {
+  const cleanAttr = attribution?.trim();
+  if (!cleanAttr) return description;
+  const trimmed = description.trim();
+  if (trimmed.toLowerCase().includes('freetouse.com')) {
+    return trimmed;
+  }
+  if (!trimmed) return cleanAttr;
+  return `${trimmed}\n\n${cleanAttr}`;
 }
 
 export function resolveMusicTrack(moodOrId?: string): string | null {
