@@ -9,6 +9,7 @@ const execFileAsync = promisify(execFile);
 
 const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
 const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || '';
+import { speechDirection } from './speech-direction.js';
 const TTS_MODEL = process.env.TTS_MODEL || 'openai/gpt-4o-mini-tts-2025-12-15';
 const TTS_CLOUD_CHUNK_MAX_CHARS = parseInt(process.env.TTS_CLOUD_CHUNK_MAX_CHARS || '1800', 10);
 const TTS_CLOUD_TIMEOUT_MS = parseInt(process.env.TTS_CLOUD_TIMEOUT_MS || '120000', 10);
@@ -105,7 +106,7 @@ export async function checkOpenRouterStatus(): Promise<{ online: boolean; provid
 export async function synthesizeOpenRouter(
   text: string,
   voiceId?: string,
-  options?: { speed?: number }
+  options?: { speed?: number; direction?: string }
 ): Promise<Buffer> {
   if (!OPENROUTER_API_KEY) {
     throw new TtsError('CONFIG', 'OPENROUTER_API_KEY is not set in server/.env. Cloud TTS requires it.');
@@ -132,6 +133,7 @@ export async function synthesizeOpenRouter(
       body: JSON.stringify({
         model: TTS_MODEL,
         input: cleanInput,
+        ...(/gpt-4o-mini-tts/.test(TTS_MODEL) ? {instructions: options?.direction || speechDirection()} : {}),
         voice,
         response_format: 'mp3',
         speed,
@@ -176,7 +178,7 @@ async function mp3ToWavBuffer(mp3: Buffer): Promise<Buffer> {
 export async function generateCloudAudio(
   text: string,
   voiceId?: string,
-  options?: { speed?: number },
+  options?: { speed?: number; direction?: string },
   onChunk?: (done: number, total: number) => void
 ): Promise<{ buffer: Buffer; ext: 'mp3' | 'wav'; chunks: number }> {
   const cleanInput = sanitizeTextForPlainTTS(text);

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { Crop, validateProject, motionProject, isRenderableArtifact, Artifact, assertDocumentaryVisuals, assertGraphicsReviewed, type ArtifactComposition, type EditingProject, type MotionGraphicSpec } from '@tubeflow/editing-contracts';
+import { Crop, validateProject, motionProject, isRenderableArtifact, hasAnimatedGraphic, Artifact, assertDocumentaryVisuals, assertGraphicsReviewed, type ArtifactComposition, type EditingProject, type MotionGraphicSpec } from '@tubeflow/editing-contracts';
 import { atomic, assetFile, assetRecord, nextRevision, objectHash, projectDir } from './repository.js';
 import { align, mapScenes } from './timing.js';
 import { EditingError } from './config.js';
@@ -150,7 +150,21 @@ export async function runPipeline(input: EditingProject, ctx: MotionContext): Pr
       if (checkpoint.completed.includes(beat.sceneId)) continue;
       const scene = p.scenes.find(s => s.id === beat.sceneId)!;
       try {
-        const artifact = await generateSceneGraph(p, scene, beat, ctx, model, old, checkpoint.observations.find(o => o.sceneId === scene.id));
+        const observation = checkpoint.observations.find(o => o.sceneId === scene.id);
+        const originalFirst = p.settings.requireAnimatedGraphic && !revise && !p.artifacts.some(hasAnimatedGraphic);
+        let artifact: ArtifactComposition;
+        if (originalFirst && beat.templateId && beat.templateId !== 'custom') {
+          try {
+            artifact = await generateSceneGraph(p, scene, { ...beat, templateId: 'custom' }, ctx, model, old, observation);
+            if (!hasAnimatedGraphic(artifact)) throw new Error('The original design has no animated illustration.');
+          } catch (error) {
+            ctx.signal.throwIfAborted();
+            if (error instanceof EditingError && error.code === 'NEEDS_CONFIGURATION') throw error;
+            artifact = await generateSceneGraph(p, scene, beat, ctx, model, old, observation);
+          }
+        } else {
+          artifact = await generateSceneGraph(p, scene, beat, ctx, model, old, observation);
+        }
         p.artifacts = p.artifacts.filter(a => a.id !== artifact.id);
         p.artifacts.push(artifact);
         const outcome = p.sceneOutcomes?.find(o => o.sceneId === scene.id);
@@ -337,8 +351,9 @@ export async function runPipeline(input: EditingProject, ctx: MotionContext): Pr
   try { assertGraphicsReviewed(p); }
   catch (error) {
     save();
+    const skipped = p.diagnostics.filter(d => d.code === 'GRAPHIC_SKIPPED' || d.code === 'GRAPHIC_BUDGET').at(-1)?.message;
     const reasons = p.artifacts.filter(a => a.enabled && a.visualReview?.status === 'unavailable')
-      .slice(0, 3).map(a => `${a.graphic?.title || a.id}: ${a.visualReview!.reason}`).join('; ');
+      .slice(0, 3).map(a => `${a.graphic?.title || a.id}: ${a.visualReview!.reason}`).join('; ') || skipped;
     throw new EditingError('VISUAL_REVIEW_REQUIRED', `${error instanceof Error ? error.message : 'Rendered visual review is incomplete.'}${reasons ? ` Details: ${reasons}` : ''}`.slice(0, 3500), 422, true);
   }
   validateProject(p); save();

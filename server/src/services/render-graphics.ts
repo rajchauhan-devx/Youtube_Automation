@@ -1,3 +1,4 @@
+import { journeyCueTime } from './city-journey.js';
 import { compileExtraPopupToMotionGraphic } from './extra-popups-engine.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,23 +19,28 @@ import { motionSoundEvents, motionAudioFilter } from './editing/motionAudio.js';
 /** Respect run choices even when a previous project still contains graphics. */
 export function graphicsForRun(project: EditingProject, settings?: { graphics: { enabled: boolean }; captions: string }) {
   const selected = motionProject(project);
+  if (settings && !settings.graphics.enabled) selected.settings.requireAnimatedGraphic = false;
   if (settings) selected.artifacts = selected.artifacts.filter(a => a.graphic?.kind === 'caption'
     ? settings.captions === 'motion' : settings.graphics.enabled);
   return selected;
 }
 
-export function graphicsRenderRevision(script: { editingProjectId?: string; dynamicMotionGraphics?: any[]; extraPopups?: any[]; autoPilotSettings?: { graphics: { enabled: boolean }; captions: string } }) {
+function includePopupCards(script?: { autoPilotSettings?: { graphics?: { mode?: string } } }) {
+  return script?.autoPilotSettings?.graphics?.mode !== 'images';
+}
+
+export function graphicsRenderRevision(script: { editingProjectId?: string; dynamicMotionGraphics?: any[]; extraPopups?: any[]; autoPilotSettings?: { graphics: { enabled: boolean; mode?: string }; captions: string } }) {
   const hasDynamic = (script.dynamicMotionGraphics && Array.isArray(script.dynamicMotionGraphics) && script.dynamicMotionGraphics.length > 0) ||
-    (script.extraPopups && Array.isArray(script.extraPopups) && script.extraPopups.some((p: any) => p.status === 'ready'));
+    (includePopupCards(script) && Array.isArray(script.extraPopups) && script.extraPopups.some((p: any) => p.status === 'ready'));
   const graphicsEnabled = script.autoPilotSettings?.graphics?.enabled !== false;
   if (hasDynamic && graphicsEnabled) {
-    return { version: 1, rendererVersion: RENDERER_VERSION, projectId: script.editingProjectId || 'dynamic', hash: objectHash({ dmg: script.dynamicMotionGraphics, ep: script.extraPopups }) };
+    return { version: 1, rendererVersion: RENDERER_VERSION, projectId: script.editingProjectId || 'dynamic', hash: objectHash({ dmg: script.dynamicMotionGraphics, ep: includePopupCards(script) ? script.extraPopups : undefined }) };
   }
   if (!script.editingProjectId) return undefined;
   if (script.autoPilotSettings?.graphics.enabled === false && script.autoPilotSettings.captions !== 'motion') return undefined;
   try {
     const project = graphicsForRun(current(script.editingProjectId), script.autoPilotSettings);
-    if (!project.artifacts.some(artifact => artifact.enabled)) return undefined;
+    if (!project.settings.requireAnimatedGraphic && !project.artifacts.some(artifact => artifact.enabled)) return undefined;
     const rendererVersion = RENDERER_VERSION;
     return { version: 1, rendererVersion, projectId: project.id, revisionId: project.revisionId, hash: objectHash(project) };
   } catch {
@@ -44,7 +50,7 @@ export function graphicsRenderRevision(script: { editingProjectId?: string; dyna
 }
 
 function dynamicMotionProjectForRender(
-  script: any, audioPath: string, imagePaths: string[], resolution: { width: number; height: number }, duration?: number
+  script: any, audioPath: string, imagePaths: string[], resolution: { width: number; height: number }, duration?: number, sync?: NarrationSync
 ): EditingProject | undefined {
   const fps = 30;
   const scriptId = script.id;
@@ -75,7 +81,7 @@ function dynamicMotionProjectForRender(
   }
 
   const dynamicGraphics: any[] = Array.isArray(script?.dynamicMotionGraphics) ? [...script.dynamicMotionGraphics] : [];
-  if (Array.isArray(script?.extraPopups)) {
+  if (includePopupCards(script) && Array.isArray(script?.extraPopups)) {
     const readyPopups = script.extraPopups.filter((p: any) => {
       if (p.status === 'failed') return false;
       return Boolean(p.title || p.cueWord);
@@ -130,7 +136,12 @@ function dynamicMotionProjectForRender(
         graphicStartSec = dmg.startSec;
       }
     }
-    const maxDur = Math.max(1.8, (sceneEndSec - graphicStartSec) - 0.35);
+    const cityMap = dmg.type === 'city_route_map';
+    if (cityMap) {
+      const scene = script.scenePlan?.scenes?.[sIdx];
+      graphicStartSec = journeyCueTime(scene?.narration || '', dmg.cuePhrase || '', sceneStartSec, sceneEndSec, sync?.sceneWordStarts?.[scene?.id]);
+    }
+    const maxDur = cityMap ? sceneEndSec - graphicStartSec : Math.max(1.8, (sceneEndSec - graphicStartSec) - 0.35);
     const graphicDur = Math.min(dmg.durationSec || 3.2, maxDur);
     const startFrame = Math.round(graphicStartSec * fps);
     const endFrame = Math.round((graphicStartSec + graphicDur) * fps);
@@ -138,7 +149,7 @@ function dynamicMotionProjectForRender(
     return {
       id: dmg.id || `art-dm-${idx}`,
       sceneId: `scene-${sIdx}`,
-      enabled: true,
+      enabled: !cityMap || graphicDur >= 1.5,
       intent: `${dmg.type}: ${dmg.title}`,
       narrativeRefs: [],
       startFrame,
@@ -236,14 +247,14 @@ function dynamicMotionProjectForRender(
 }
 
 export function savedGraphicsForRender(
-  scriptId: string, audioPath: string, imagePaths: string[], resolution: { width: number; height: number }, duration?: number,
+  scriptId: string, audioPath: string, imagePaths: string[], resolution: { width: number; height: number }, duration?: number, sync?: NarrationSync,
 ): EditingProject | undefined {
   const script = store.getById<any>('scripts', scriptId);
   const hasDynamic = (script?.dynamicMotionGraphics && Array.isArray(script.dynamicMotionGraphics) && script.dynamicMotionGraphics.length > 0) ||
-    (script?.extraPopups && Array.isArray(script.extraPopups) && script.extraPopups.some((p: any) => p.status !== 'failed' && (p.title || p.cueWord)));
+    (includePopupCards(script) && Array.isArray(script?.extraPopups) && script.extraPopups.some((p: any) => p.status !== 'failed' && (p.title || p.cueWord)));
   const graphicsEnabled = script?.autoPilotSettings?.graphics?.enabled !== false;
   if (hasDynamic && graphicsEnabled) {
-    const dynProj = dynamicMotionProjectForRender(script, audioPath, imagePaths, resolution, duration);
+    const dynProj = dynamicMotionProjectForRender(script, audioPath, imagePaths, resolution, duration, sync);
     if (dynProj) return dynProj;
   }
   if (!script?.editingProjectId) return undefined;
@@ -251,7 +262,7 @@ export function savedGraphicsForRender(
   const raw = current(script.editingProjectId);
   assertDocumentaryVisuals(raw);
   const project = graphicsForRun(raw, script.autoPilotSettings);
-  if (!project.artifacts.some(artifact => artifact.enabled)) return undefined;
+  if (!project.settings.requireAnimatedGraphic && !project.artifacts.some(artifact => artifact.enabled)) return undefined;
   if (project.scriptId !== scriptId) throw new Error('The saved motion graphics belong to another script. Generate graphics for this script.');
   assertGraphicsReviewed(project);
   if (!['ready', 'partial'].includes(project.status)) throw new Error('Finish generating motion graphics in Artifacts before rendering.');

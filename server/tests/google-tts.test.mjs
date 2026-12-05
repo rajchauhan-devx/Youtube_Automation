@@ -80,7 +80,7 @@ test('long Hindi synthesis joins real PCM chunks and never changes voice or read
   const result = await synthesizeGoogleTts('यह हमारी कहानी है। [pause 1s] '.repeat(220), 'hi-IN-Chirp3-HD-Charon', 'hi', 1.1);
   const requests = submitted.slice(before);
   assert.ok(requests.length > 1);
-  assert.ok(requests.every(r => r.voice.languageCode === 'hi-IN' && r.voice.name === 'hi-IN-Chirp3-HD-Charon' && r.audioConfig.speakingRate === 1.1));
+  assert.ok(requests.every(r => r.voice.languageCode === 'hi-IN' && r.voice.name === 'Charon' && r.voice.modelName === 'gemini-3.1-flash-tts-preview' && typeof r.input.prompt === 'string' && r.audioConfig.speakingRate === 1.1));
   assert.ok(requests.every(r => Buffer.byteLength(r.input.text) <= 4500 && !r.input.text.includes('[pause')));
   assert.equal(result.length, 44 + requests.length * 4800);
   const count = submitted.length;

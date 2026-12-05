@@ -41,7 +41,7 @@ import { AUTO_PILOT_STAGES, type AutoPilotState, type AutoPilotStage } from './s
 import { editingRequest, type EditingPayload } from './services/editingApi';
 import { AutoPilotSettingsSchema, autoPilotSettingsForNewRun, isAncientDharmaShorts, narrationOptions, type AutoPilotSettings } from '../server/src/services/autopilot-settings';
 import { videoProviderLabels } from '../server/src/services/video-providers';
-import { executeSupervisedStage, runPreflightSupervision } from './services/supervisor';
+import { executeSupervisedStage, prepareAutoPilotVisualProject, runPreflightSupervision } from './services/supervisor';
 
 const MoviesTab = lazy(() => import('./components/movies/MoviesTab').then(module => ({ default: module.MoviesTab })));
 const ProfilePage = lazy(() => import('./components/profile/ProfilePage').then(module => ({ default: module.ProfilePage })));
@@ -1637,7 +1637,7 @@ export default function App() {
           stage: 'plan_motion',
           stageIndex: 6,
           progressPercent: 80,
-          statusMessage: runSettings.graphics.enabled ? 'Preparing optional graphics...' : 'Keeping scene footage clean...',
+          statusMessage: runSettings.graphics.enabled ? 'Preparing motion graphics...' : 'Keeping scene footage clean...',
         }));
       }, supervisorCtx);
 
@@ -1647,7 +1647,7 @@ export default function App() {
       let finalVideoUrl: string | null = startStage >= 8 ? resumeVideoUrl || null : null;
       await executeStage('plan_motion', async () => {
         setTab('review');
-        addAutoPilotLog('plan_motion', runSettings.graphics.enabled ? 'Checking whether any optional graphics would help this story...' : 'Graphics are off. Keeping scene footage clean.', 'info');
+        addAutoPilotLog('plan_motion', runSettings.graphics.enabled ? 'Planning motion graphics from the narration and scene images...' : 'Graphics are off. Keeping scene footage clean.', 'info');
         await checkPauseOrAbort();
 
         currentScript = await reloadCurrentScript(scriptId, controller.signal);
@@ -1657,7 +1657,12 @@ export default function App() {
           .filter((img) => img.url)
           .map((img) => img.index);
 
-        if (runSettings.graphics.enabled) {
+        if (runSettings.graphics.enabled && runSettings.graphics.mode === 'images') {
+          const project = await prepareAutoPilotVisualProject(supervisorCtx, currentScript);
+          const count = project.artifacts.filter(a => a.enabled && a.sceneGraph).length;
+          addAutoPilotLog('plan_motion', `Prepared ${count} script-directed motion graphics for the final video.`, 'success');
+          currentScript = await reloadCurrentScript(scriptId, controller.signal);
+        } else if (runSettings.graphics.enabled) {
           try {
             addAutoPilotLog('plan_motion', '🎬 AI Motion Graphics Director: Deeply re-examining script narrative beats and scene cadence...', 'gemini');
             setAutoPilotState(prev => ({ ...prev, statusMessage: '🎬 AI Director: Re-examining scenes & eliminating text cards...' }));
@@ -1733,7 +1738,7 @@ export default function App() {
         }
 
         // Extra Popups Auto-Generation for Shorts retention callouts (only if no dynamic motion graphics exist)
-        if (section === 'shorts' && runSettings.graphics.enabled && (!currentScript.dynamicMotionGraphics || currentScript.dynamicMotionGraphics.length === 0)) {
+        if (section === 'shorts' && runSettings.graphics.enabled && runSettings.graphics.mode === 'callouts' && (!currentScript.dynamicMotionGraphics || currentScript.dynamicMotionGraphics.length === 0)) {
           try {
             addAutoPilotLog('plan_motion', 'Scanning scenes for retention detail callouts (Extra Popups)...', 'gemini');
             const popupsRes = await fetch(`/api/extra-popups/detect/${encodeURIComponent(scriptId)}`, {

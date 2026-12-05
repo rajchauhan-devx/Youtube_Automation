@@ -1,3 +1,4 @@
+import { speechDirection, type SpeechContext } from './speech-direction.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { synthesizeGoogleTts } from './google-tts.js';
@@ -61,6 +62,7 @@ export async function synthesizeConversationalBlock(params: {
   text: string;
   language: 'hi' | 'en';
   channelKey?: string;
+  context?: SpeechContext;
   defaultVoice?: string;
   scriptId?: string;
   session?: CharacterVoiceSession;
@@ -102,7 +104,7 @@ export async function synthesizeConversationalBlock(params: {
       currentOffsetSec += 0.08;
     }
 
-    const turnWav = await synthesizeGoogleTts(ssmlText, cast.voiceId, params.language, cast.speed);
+    const turnWav = await synthesizeGoogleTts(ssmlText, cast.voiceId, params.language, cast.speed, speechDirection({ ...params.context, previous: turns[i-1]?.text ?? params.context?.previous, next: turns[i+1]?.text ?? params.context?.next }, turn.speaker));
     // Google Chirp outputs 24,000 Hz, 16-bit mono = 48,000 bytes/sec
     const pcmDataSize = Math.max(0, turnWav.length - 44);
     const turnDurationSec = pcmDataSize / 48000;

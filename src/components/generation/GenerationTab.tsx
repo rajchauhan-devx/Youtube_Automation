@@ -30,6 +30,7 @@ import { ExtraPopupsContent } from './ExtraPopupsContent';
 import { GenerationDisclosure } from './GenerationDisclosure';
 import { CloudflareImagePanel, type ImageProviderMode } from './CloudflareImagePanel';
 import { rememberVoice, preferredVoice } from '../../services/voiceLibrary';
+import { VoiceProvider } from '../../../server/src/services/autopilot-settings';
 import { normalizeNarration, spokenText, syncScenePlanNarration } from '../../../server/src/services/scene-plan';
 import { parseJsonResponse } from '../../lib/safe';
 
@@ -751,15 +752,19 @@ function AudioGenerationContent({
     const language = script?.autoPilotSettings?.voice.language;
     return language === 'hi' || language === 'en' ? language : /[\u0900-\u097F]/.test(script?.narration || '') ? 'hi' : 'en';
   };
+  const initialVoiceProvider = () => {
+    const saved = VoiceProvider.safeParse(script?.voiceProvider);
+    return script?.autoPilotSettings?.voice.provider || (saved.success ? saved.data : 'default');
+  };
   const [copied, setCopied] = useState(false);
   const [selectedLanguage, setSelectedLanguage] = useState<'hi' | 'en'>(initialVoiceLanguage);
-  const [selectedProvider, setSelectedProvider] = useState<string>(script?.autoPilotSettings?.voice.provider || 'default');
+  const [selectedProvider, setSelectedProvider] = useState<string>(initialVoiceProvider);
   const [voiceEngines, setVoiceEngines] = useState<{ id: string; name: string; configured: boolean }[]>([]);
   const [googleSpeed, setGoogleSpeed] = useState(script?.autoPilotSettings?.voice.speed || 1);
   const previewAbortRef = useRef<AbortController | null>(null);
   const statusTokenRef = useRef(0);
   useEffect(() => {
-    setSelectedProvider(script?.autoPilotSettings?.voice.provider || 'default');
+    setSelectedProvider(initialVoiceProvider());
     setSelectedLanguage(initialVoiceLanguage());
     setGoogleSpeed(script?.autoPilotSettings?.voice.speed || 1);
   }, [script?.id]);
@@ -879,7 +884,9 @@ function AudioGenerationContent({
 
   const generatedAudio = script?.generatedAudio || [];
   const isLocalProvider = providerKind === 'local' || providerName === 'OmniVoice';
-  const isGoogle = selectedProvider === 'google' || (selectedProvider === 'default' && providerName.includes('Google Chirp'));
+  const isGoogle = selectedProvider === 'google' || (selectedProvider === 'default' && /Google (?:Chirp|Gemini)/.test(providerName));
+  const isFish = selectedProvider === 'fish' || (selectedProvider === 'default' && providerName === 'Fish Audio');
+  const usesSpeechSpeed = isGoogle || isFish;
   const isFlow = selectedProvider === 'flow' || (selectedProvider === 'default' && providerName.includes('Google Flow'));
 
   // Format rate and pitch for backend SSML
@@ -1632,17 +1639,17 @@ function AudioGenerationContent({
 
         </GenerationDisclosure>
 
-        {isGoogle && <p className="mb-4 text-xs text-muted">Google Chirp 3 HD · Previews count toward your Google character allowance. Google Cloud manages free usage, trial credits and billing.</p>}
+        {isGoogle && <p className="mb-4 text-xs text-muted">Google Gemini TTS uses automatic delivery direction. Google Cloud bills previews and generation.</p>}
         {/* Step 3: Voice Customization & Style Controls */}
-        <GenerationDisclosure title="Voice settings" hint={`${stylePreset === 'custom' ? 'Custom' : stylePreset.charAt(0).toUpperCase() + stylePreset.slice(1)} delivery`} className="mb-4">
-          {!isGoogle && <label className="mb-4 flex flex-wrap items-center gap-3 text-xs text-gray-400">Delivery style
+        <GenerationDisclosure title="Voice settings" hint={usesSpeechSpeed ? `${googleSpeed.toFixed(2)}× speech speed` : `${stylePreset === 'custom' ? 'Custom' : stylePreset.charAt(0).toUpperCase() + stylePreset.slice(1)} delivery`} className="mb-4">
+          {!usesSpeechSpeed && <label className="mb-4 flex flex-wrap items-center gap-3 text-xs text-gray-400">Delivery style
             <select aria-label="Voice delivery style" value={stylePreset} disabled={generating} onChange={e => { const value = e.target.value as typeof stylePreset; if (value === 'custom') setStylePreset(value); else applyStylePreset(value); }} className="rounded-lg border border-border bg-bg px-3 py-2 text-sm text-white">
               <option value="natural">Natural conversation</option><option value="cinematic">Storyteller</option><option value="shorts">Viral Shorts</option><option value="tech">Tech news</option><option value="vlog">Vlog</option><option value="custom">Custom</option>
             </select>
           </label>}
-          {isGoogle && <label className="block text-xs text-gray-300">Speech speed · {googleSpeed.toFixed(2)}×<input aria-label="Google speech speed" type="range" min="0.75" max="1.5" step="0.05" value={googleSpeed} onChange={event => { stopPreview(); setGoogleSpeed(Number(event.target.value)); }} className="mt-2 w-full accent-accent" /></label>}
+          {usesSpeechSpeed && <label className="block text-xs text-gray-300">Speech speed · {googleSpeed.toFixed(2)}×<input aria-label={isGoogle ? 'Google speech speed' : 'Fish Audio speech speed'} type="range" min="0.75" max="1.5" step="0.05" value={googleSpeed} onChange={event => { stopPreview(); setGoogleSpeed(Number(event.target.value)); }} className="mt-2 w-full accent-accent" /></label>}
           {<div className="mb-3 space-y-2 rounded-md border border-border bg-bg/50 p-3">
-            {!isGoogle && <p className="text-xs text-gray-400">Start with Natural Conversation for a relaxed delivery. Higher expressiveness can speed up speech. Paragraph breaks add a short pause; breaths within a sentence are preserved.</p>}
+            {!usesSpeechSpeed && <p className="text-xs text-gray-400">Start with Natural Conversation for a relaxed delivery. Higher expressiveness can speed up speech. Paragraph breaks add a short pause; breaths within a sentence are preserved.</p>}
             <label className="block text-xs text-gray-300" htmlFor="voice-preview-text">Try your own sentence</label>
             <textarea id="voice-preview-text" value={voicePreviewText} maxLength={500} rows={2}
               onChange={event => { stopPreview(); setVoicePreviewText(event.target.value); }}
@@ -1655,7 +1662,7 @@ function AudioGenerationContent({
             </button>
             {previewError && <p role="alert" className="text-xs text-red-400">{previewError}</p>}
           </div>}
-          {isGoogle ? null : (
+          {usesSpeechSpeed ? null : (
             <div className="grid grid-cols-1 gap-4 pt-2 sm:grid-cols-2">
               <div className="rounded-md border border-border/50 bg-surface2/40 p-3">
                 <div className="mb-2 flex items-center justify-between text-xs">
@@ -1820,7 +1827,7 @@ function AudioGenerationContent({
               + 1.5s Pause
             </button>
             <span className="ml-auto text-[10px] text-gray-500">
-              {isGoogle ? 'Google uses punctuation for natural pauses; pause annotations are converted to punctuation.' : <>💡 Pauses like <code className="text-gray-300">[pause 1s]</code> create authentic silence and are never spoken.</>}
+              {usesSpeechSpeed ? 'Pause annotations are converted to punctuation for natural pacing.' : <>💡 Pauses like <code className="text-gray-300">[pause 1s]</code> create authentic silence and are never spoken.</>}
             </span>
           </div>
 
@@ -1851,7 +1858,7 @@ function AudioGenerationContent({
                 {activeVoiceName}
               </span>{' '}
               ({selectedLanguage === 'en' ? 'English' : 'Hindi'})
-              {isGoogle ? <> • Speed: {googleSpeed.toFixed(2)}×</> : (
+              {usesSpeechSpeed ? <> • Speed: {googleSpeed.toFixed(2)}×</> : (
                 <> • Rate: <span className="font-mono text-gray-300">{formattedRate}</span> • Pitch: <span className="font-mono text-gray-300">{formattedPitch}</span></>
               )}
             </div>

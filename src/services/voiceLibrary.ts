@@ -20,8 +20,10 @@ export function rememberVoice(accountId: string, language: string, provider: str
 
 export function preferredVoice(accountId: string, language: string, provider: string): string {
   try {
+    const previous = provider === 'Google Gemini TTS' ? 'Google Chirp 3 HD' : provider;
     return localStorage.getItem(PREFERENCE_KEY(accountId, provider, language))
-      || (accountId === 'default' ? localStorage.getItem(LEGACY_PREFERENCE_KEY(provider, language)) : '')
+      || localStorage.getItem(PREFERENCE_KEY(accountId, previous, language))
+      || (accountId === 'default' ? localStorage.getItem(LEGACY_PREFERENCE_KEY(previous, language)) : '')
       || '';
   } catch { return ''; }
 }

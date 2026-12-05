@@ -21,6 +21,7 @@ import path from 'path';
 import { generatePresenter, presenterHealth } from '../services/presenter.js';
 import { validatePresenter, reservePresenterCaptionSpace, type PresenterSettings } from '../services/presenter-settings.js';
 import { compositeSavedGraphics, savedGraphicsForRender, graphicsCameras } from '../services/render-graphics.js';
+import { motionDirectorInputHash, runMotionGraphicsDirector } from '../services/motion-graphics-director.js';
 import { runTwoStepVerification } from '../services/two-step-verifier.js';
 import { retentionEditing } from '../services/retention.js';
 import { saveRenderJob, readRenderJob, removeRenderJob } from '../services/render-jobs.js';
@@ -306,24 +307,30 @@ const startRender: import('express').RequestHandler = async (req, res) => {
     // Auto-orchestrate motion graphics and popups if none exist yet on the script
     const currentScript = store.getById<any>('scripts', scriptId);
     const hasDynamicGraphics = Boolean(currentScript?.dynamicMotionGraphics?.length > 0);
-    const hasPopups = Boolean(currentScript?.extraPopups?.some((p: any) => p.status !== 'failed' && (p.title || p.cueWord)));
+    const visualMode = currentScript?.autoPilotSettings?.graphics?.mode === 'images';
+    const directedClean = visualMode && currentScript?.motionDirectorReport?.activeGraphicsCount === 0 && currentScript.motionDirectorReport.inputHash === motionDirectorInputHash(currentScript);
     const graphicsEnabled = currentScript?.autoPilotSettings?.graphics?.enabled !== false;
 
     // Orchestrate only when graphics are missing. Re-running when popups are empty would
     // resurrect the dark text cards the director wiped and re-roll already-directed graphics.
-    if (!currentScript?.editingProjectId && graphicsEnabled && !hasDynamicGraphics && effectiveEditing?.enabled !== false) {
+    if (!currentScript?.editingProjectId && graphicsEnabled && !hasDynamicGraphics && !directedClean && effectiveEditing?.enabled !== false) {
       try {
-        console.log(`[render] Auto-orchestrating motion graphics and popups for script ${scriptId}...`);
-        await runTwoStepVerification({
+        const direction = {
           scriptId,
           channelName: currentScript?.name || (currentWorkspace().accountId === 'default' ? 'Ancient Dharma' : undefined),
           channelProfile: currentWorkspace().profile,
-        });
+        };
+        if (visualMode) {
+          const settings = currentScript.autoPilotSettings.graphics;
+          await runMotionGraphicsDirector({ ...direction, customInstructions: settings.style, model: settings.model, forRender: true });
+        } else {
+          await runTwoStepVerification(direction);
+        }
       } catch (verifyErr) {
         console.warn('[render] Auto-orchestration on render skipped or failed:', verifyErr);
       }
     }
-    savedGraphics = savedGraphicsForRender(scriptId, audioPath, imagePaths, resolution || { width: 1080, height: 1920 }, finalDuration);
+    savedGraphics = savedGraphicsForRender(scriptId, audioPath, imagePaths, resolution || { width: 1080, height: 1920 }, finalDuration, longSync);
     hasVisualArtifacts = Boolean(savedGraphics?.artifacts.some(a => a.enabled && (a.graphic || a.sceneGraph || (a as any).dynamicMotion)));
     if (savedGraphics) {
       savedCameras = graphicsCameras(savedGraphics, { scriptId, imagePaths, audioPath, timelineConfig, sceneAnalysis, zoomFactor, transitionDuration, editing: effectiveEditing }, finalDuration, longPlan, longSync);

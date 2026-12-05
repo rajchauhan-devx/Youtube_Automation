@@ -1,3 +1,4 @@
+import { cityJourney, renderCityJourney } from './city-journey.js';
 import {
   type DynamicMotionGraphicData,
   type DynamicMotionPlacementData,
@@ -3442,7 +3443,7 @@ export function resolveCanonicalTemplateId(rawId?: string | null): string {
     'particle_explosion', 'liquid_wave', 'area_chart', 'line_chart', 'donut_chart',
     'pie_chart', 'matrix_rain', 'starfield', 'bokeh_circles', 'glitch_text',
     'countdown_intro', 'circular_progress', 'radar_compass', 'route_trajectory',
-    'heartbeat_pulse', 'chakra_mandala', 'sound_wave', 'verified_seal',
+    'city_route_map', 'heartbeat_pulse', 'chakra_mandala', 'sound_wave', 'verified_seal',
     'victory_crest', 'target_reticle', 'sniper_lock', 'magnifying_glass',
     'redacted_stamp', 'metric_ticker', 'historical_timeline', 'divine_character_intro',
     'sudarshana_chakra', 'sudharshana_chakra', 'thunder_lightning', 'highlighter',
@@ -3567,6 +3568,12 @@ export function compileMotionTemplate(
       break;
 
     // --- Route / Map Trajectory ---
+    case 'city_route_map': {
+      const route = cityJourney(params.cuePhrase || '');
+      if (!route) throw new Error('A city map needs a supported origin and destination.');
+      rendered = renderCityJourney(route, containerId, params.durationSec ?? 4.5);
+      break;
+    }
     case 'route_trajectory':
       rendered = renderRouteTrajectory(params, kit, containerId);
       break;
@@ -3924,7 +3931,7 @@ export function compileMotionTemplate(
         const tmTl = gsap.timeline();
         ${tmCode}
         tl.add(tmTl, ${startSec.toFixed(3)});
-        tl.to(el, { autoAlpha: 0, scale: 0.92, filter: "blur(4px)", duration: 0.45, ease: "power2.in" }, ${exitSec.toFixed(3)});
+        tl.to(el, { autoAlpha: 0, ${templateId === 'city_route_map' ? '' : 'scale: 0.92, filter: "blur(4px)",'} duration: 0.45, ease: "power2.in" }, ${exitSec.toFixed(3)});
         tl.set(el, { autoAlpha: 0 }, ${(startSec + durationSec).toFixed(3)});
       }
     }
@@ -3990,6 +3997,17 @@ export function decideTemplateMotionGraphics(
     // earlier decision — ignore them so every orchestration decides fresh from content.
     const usableHint = (scene.motionGraphics || []).find((h: any) => h &&
       !['director', 'reviewer'].includes(String(h.source || '')) && !h.reviewedSafe) as any;
+
+    const route = cityJourney(narration);
+    const hintedType = usableHint?.templateId || usableHint?.type;
+    if (route && (!hintedType || ['route_trajectory', 'city_route_map'].includes(hintedType))) {
+      const duration = Math.min(4.5, scene.durationSec ?? 4.5);
+      if (duration >= 1.5) graphics.push(compileMotionTemplate({
+        templateId: 'city_route_map', sceneIndex: sIdx, title: '', cuePhrase: route.cue,
+        placement: 'center', startSec: 0, durationSec: duration,
+      }, channelIdentity));
+      continue;
+    }
 
     // Scene 0: Profile Hook Attention Extractor (unless a usable overlay hint says otherwise)
     if (i === 0) {
@@ -4309,6 +4327,7 @@ export const MOTION_TEMPLATE_CATALOG: ReadonlyArray<{ id: string; look: string }
   { id: 'starfield', look: 'cosmic warp starfield — space, scale, infinity' },
   { id: 'bokeh_circles', look: 'floating ethereal glowing orbs — wonder, atmosphere, emotion' },
   { id: 'radar_compass', look: 'radar compass HUD with rotating azimuth sweep — expeditions, navigation, tracking' },
+  { id: 'city_route_map', look: 'Full-frame atlas for an explicit journey from one named South Asian city to another. Use the exact travel phrase as cue.' },
   { id: 'route_trajectory', look: 'map trajectory arc with waypoint rings and distance pill — voyages, migrations, journeys' },
   { id: 'sound_wave', look: 'audio equalizer frequency spectrum — radio intercepts, music, suspense' },
   { id: 'heartbeat_pulse', look: 'EKG oscilloscope pulse monitor with BPM telemetry — crisis, medical, stress' },
@@ -4420,7 +4439,7 @@ ${catalog}
 RULES:
 1. Match the template to what is literally happening in the narration and the visual shot (a sea voyage → route_trajectory; a heart-rate crisis → heartbeat_pulse; a percentage → circular_progress; a treasure/money figure → metric_ticker; a sacred verse → sanskrit_shloka_reveal; a machine cutaway → temple_architecture).
 2. VARY your choices across scenes — never assign the same template to more than ~40% of scenes. Never fall into a fixed sequence.
-3. BREATHING ROOM: scenes where the footage already tells the story get template "none". Target 50-75% of scenes carrying a graphic; the rest stay clean.
+3. BREATHING ROOM: scenes where the footage already tells the story get template "none". Choose a graphic only when it explains movement, a relationship, or a change. An entire sequence may stay clean.
 4. MINIMAL TEXT: "label" must be at most 3-4 words taken from or summarizing the narration (an entity name, a place, a metric). Omit "label" entirely when a pure visual works without text. Never invent generic labels like "KEY INTEL" or "CORE EVIDENCE".
 5. "metric" (optional) is a number+unit that appears in the narration (e.g. "-40°C", "800 NM", "94%"). Omit it when no number exists.
 6. "placement": one of top, top-right, top-left, center, bottom-right, bottom-left. Prefer top-right/top-left to keep the subtitle band clear.
@@ -4454,7 +4473,7 @@ RESPOND EXCLUSIVELY WITH THIS JSON (no markdown outside JSON):
       const upgrades: AiDirectorUpgrade[] = Array.isArray(parsed?.graphics)
         ? parsed.graphics
         : Array.isArray(parsed?.upgrades) ? parsed.upgrades : [];
-      if (upgrades.length === 0) throw new Error('Director returned no graphics');
+      if (!Array.isArray(parsed?.graphics) && !Array.isArray(parsed?.upgrades)) throw new Error('Invalid director response');
 
       const graphics: DynamicMotionGraphicData[] = [];
       for (const up of upgrades) {
@@ -4471,8 +4490,12 @@ RESPOND EXCLUSIVELY WITH THIS JSON (no markdown outside JSON):
         let cue = typeof up.cue === 'string' ? up.cue.trim() : '';
         if (cue && !narration.includes(cue)) cue = narration.slice(0, 30);
 
+        const route = ['city_route_map', 'route_trajectory'].includes(canonical) && cityJourney(narration);
+        let templateId = canonical;
+        if (route) templateId = 'city_route_map';
+        else if (canonical === 'city_route_map') templateId = 'route_trajectory';
         graphics.push(compileMotionTemplate({
-          templateId: canonical,
+          templateId,
           sceneIndex: sIdx,
           title: label || '',
           detail,
@@ -4480,12 +4503,11 @@ RESPOND EXCLUSIVELY WITH THIS JSON (no markdown outside JSON):
           badge: typeof up.unit === 'string' ? up.unit : undefined,
           size: sIdx === 0 ? 'hero' : 'standard',
           placement: (VALID_PLACEMENTS.has(String(up.placement)) ? up.placement : (sIdx % 2 === 0 ? 'top-right' : 'top-left')) as any,
-          cuePhrase: cue || narration.slice(0, 24),
+          cuePhrase: route ? route.cue : cue || narration.slice(0, 24),
           startSec: 1.0,
           durationSec: 4.5,
         }, channelIdentity));
       }
-      if (graphics.length === 0) throw new Error('Director upgrades compiled to zero graphics');
       console.log(`[dynamic-motion-engine] AI director pass selected ${graphics.length} graphics from the full ${MOTION_TEMPLATE_CATALOG.length}-template catalog.`);
       return graphics;
     } catch (err) {

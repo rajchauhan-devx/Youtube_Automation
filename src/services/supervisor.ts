@@ -1,4 +1,4 @@
-import { isImageOnlyShorts } from '@tubeflow/editing-contracts';
+import { hasAnimatedGraphic, isImageOnlyShorts } from '@tubeflow/editing-contracts';
 import { narrationOptions, type AutoPilotSettings } from '../../server/src/services/autopilot-settings';
 import type { AutoPilotStage, AutoPilotLog } from './autoPilotTypes';
 import { getApiKey } from './api';
@@ -18,6 +18,104 @@ export interface SupervisorContext {
   checkPauseOrAbort: () => Promise<void>;
   attempt: number;
   autoPilotSettings?: AutoPilotSettings;
+}
+
+export async function prepareAutoPilotVisualProject(
+  ctx: Pick<SupervisorContext, 'section' | 'scriptId' | 'fetch' | 'setStatus' | 'checkPauseOrAbort' | 'persistScript' | 'patchScript' | 'autoPilotSettings'>,
+  script: import('../data').Script,
+) {
+  const settings = ctx.autoPilotSettings || script.autoPilotSettings;
+  const graphicsEnabled = Boolean(settings?.graphics.enabled);
+  const imageGraphics = graphicsEnabled && settings?.graphics.mode === 'images';
+  const captionsMode = settings?.captions;
+  const audioFilename = script.generatedAudio?.[0]?.filename;
+  const readyImageIndexes = (script.generatedImages || []).filter(img => img.url && img.status === 'done').map(img => img.index);
+  if (!audioFilename || !readyImageIndexes.length) throw new Error('Motion graphics need saved scene images and narration.');
+  // Create a fresh visual project snapshot with current media & narration
+  const projectInputs = {
+    scriptId: ctx.scriptId,
+    audioFilename,
+    language: script.generatedAudio?.[0]?.language || 'en',
+    imageIndexes: readyImageIndexes,
+    aspect: ctx.section === 'shorts' ? '9:16' : '16:9',
+    fps: 30,
+    settings: {
+      graphicEngine: imageGraphics || isImageOnlyShorts(script,ctx.section) ? 'generative' : 'directed',
+      requireAnimatedGraphic: imageGraphics,
+      soundDesign: imageGraphics ? 'subtle' : 'off',
+      motionLevel: isImageOnlyShorts(script,ctx.section)?'subtle':'balanced',
+      stylePreference: settings?.graphics?.style || '',
+      density: settings?.graphics?.density || 'balanced',
+      documentary: imageGraphics,
+      treatment: settings?.graphics?.treatment,
+      visualReview: true,
+      maxGeneratedAssets: 3,
+      maxProviderCalls: 40,
+      ...(settings?.graphics?.model ? { aiModel: settings.graphics.model } : {}),
+    },
+  };
+
+  const created = await editingRequest<EditingPayload>(ctx.fetch, '/projects', projectInputs);
+  if (!created?.project?.id) {
+    throw new Error('Failed to create updated visual project');
+  }
+
+  if (graphicsEnabled) {
+    ctx.setStatus('Gemini Supervisor: Generating documentary motion graphics...');
+    const started = await editingRequest<{ jobId: string }>(
+      ctx.fetch,
+      `/projects/${created.project.id}/generate`,
+      { expectedRevisionId: created.project.revisionId },
+      'POST'
+    );
+    let visualsComplete = false;
+    try {
+      while (!visualsComplete) {
+        await ctx.checkPauseOrAbort();
+        const visualJob = await editingRequest<{ state: string; stage: string; error?: string }>(
+          ctx.fetch,
+          `/jobs/${started.jobId}`,
+          undefined,
+          'GET'
+        );
+        if (['succeeded', 'partial'].includes(visualJob.state)) {
+          visualsComplete = true;
+        } else if (['failed', 'needs_configuration', 'interrupted', 'cancelled'].includes(visualJob.state)) {
+          if (!imageGraphics && (visualJob.error?.includes('DOCUMENTARY_VISUALS_REQUIRED') || visualJob.error?.includes('no enabled image compositions'))) {
+            visualsComplete = true;
+            break;
+          }
+          throw new Error(visualJob.error || `Documentary visuals ${visualJob.state}`);
+        } else {
+          ctx.setStatus(`Gemini Supervisor: ${visualJob.stage}`);
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+        }
+      }
+    } finally {
+      if (!visualsComplete) await editingRequest(ctx.fetch, `/jobs/${started.jobId}/cancel`, {}).catch(() => {});
+    }
+  }
+
+  let verified = await editingRequest<EditingPayload>(ctx.fetch, `/projects/${created.project.id}`);
+  if (captionsMode === 'motion') {
+    ctx.setStatus('Gemini Supervisor: Generating synchronized motion captions...');
+    verified = await editingRequest<EditingPayload>(
+      ctx.fetch,
+      `/projects/${verified.project.id}/captions`,
+      { expectedRevisionId: verified.project.revisionId }
+    );
+  }
+
+  if (imageGraphics && !verified.project.artifacts.some(hasAnimatedGraphic)) throw new Error('The generated project is missing its animated graphic.');
+  assertGraphicsReviewed(verified.project);
+
+  await ctx.checkPauseOrAbort();
+  const patch = imageGraphics
+    ? { editingProjectId: verified.project.id, dynamicMotionGraphics: [], extraPopups: [] }
+    : { editingProjectId: verified.project.id };
+  await ctx.persistScript(ctx.scriptId, patch);
+  ctx.patchScript(ctx.scriptId, patch);
+  return verified.project;
 }
 
 export interface HealingResult {
@@ -303,86 +401,7 @@ export async function diagnoseAndHealError(ctx: SupervisorContext): Promise<Heal
         return { healed: true, actionTaken: 'Detached unused stale visual edit' };
       }
 
-      // Create a fresh visual project snapshot with current media & narration
-      const projectInputs = {
-        scriptId: ctx.scriptId,
-        audioFilename,
-        language: script.generatedAudio?.[0]?.language || 'en',
-        imageIndexes: readyImageIndexes,
-        aspect: ctx.section === 'shorts' ? '9:16' : '16:9',
-        fps: 30,
-        settings: {
-          graphicEngine: isImageOnlyShorts(script,ctx.section)?'generative':'directed',
-          soundDesign: isImageOnlyShorts(script,ctx.section)?'subtle':'off',
-          motionLevel: isImageOnlyShorts(script,ctx.section)?'subtle':'balanced',
-          stylePreference: settings?.graphics?.style || '',
-          density: settings?.graphics?.density || 'balanced',
-          documentary: graphicsEnabled && settings?.graphics?.mode === 'images',
-          treatment: settings?.graphics?.treatment,
-          visualReview: true,
-          maxGeneratedAssets: 3,
-          maxProviderCalls: 40,
-          ...(settings?.graphics?.model ? { aiModel: settings.graphics.model } : {}),
-        },
-      };
-
-      const created = await editingRequest<EditingPayload>(ctx.fetch, '/projects', projectInputs);
-      if (!created?.project?.id) {
-        throw new Error('Failed to create updated visual project');
-      }
-
-      ctx.patchScript(ctx.scriptId, { editingProjectId: created.project.id });
-      await ctx.persistScript(ctx.scriptId, { editingProjectId: created.project.id });
-
-      if (graphicsEnabled) {
-        ctx.setStatus('Gemini Supervisor: Generating documentary motion graphics...');
-        const started = await editingRequest<{ jobId: string }>(
-          ctx.fetch,
-          `/projects/${created.project.id}/generate`,
-          { expectedRevisionId: created.project.revisionId },
-          'POST'
-        );
-        let visualsComplete = false;
-        try {
-          while (!visualsComplete) {
-            await ctx.checkPauseOrAbort();
-            const visualJob = await editingRequest<{ state: string; stage: string; error?: string }>(
-              ctx.fetch,
-              `/jobs/${started.jobId}`,
-              undefined,
-              'GET'
-            );
-            if (['succeeded', 'partial'].includes(visualJob.state)) {
-              visualsComplete = true;
-            } else if (['failed', 'needs_configuration', 'interrupted', 'cancelled'].includes(visualJob.state)) {
-              if (visualJob.error?.includes('DOCUMENTARY_VISUALS_REQUIRED') || visualJob.error?.includes('no enabled image compositions')) {
-                visualsComplete = true;
-                break;
-              }
-              throw new Error(visualJob.error || `Documentary visuals ${visualJob.state}`);
-            } else {
-              ctx.setStatus(`Gemini Supervisor: ${visualJob.stage}`);
-              await new Promise((resolve) => setTimeout(resolve, 1500));
-            }
-          }
-        } finally {
-          if (!visualsComplete) await editingRequest(ctx.fetch, `/jobs/${started.jobId}/cancel`, {}).catch(() => {});
-        }
-      }
-
-      let directed = await editingRequest<EditingPayload>(ctx.fetch, `/projects/${created.project.id}`);
-      if (captionsMode === 'motion') {
-        ctx.setStatus('Gemini Supervisor: Generating synchronized motion captions...');
-        await editingRequest<EditingPayload>(
-          ctx.fetch,
-          `/projects/${directed.project.id}/captions`,
-          { expectedRevisionId: directed.project.revisionId }
-        );
-      }
-
-      const verified = await editingRequest<EditingPayload>(ctx.fetch, `/projects/${created.project.id}`);
-      assertGraphicsReviewed(verified.project);
-
+      await prepareAutoPilotVisualProject(ctx, script);
       ctx.addLog(ctx.stage, '[SUPERVISOR] ✅ Visual edit & captions regenerated with current media. Resuming pipeline.', 'success');
       return { healed: true, actionTaken: 'Regenerated visual edit with current media and narration' };
     } catch (healErr) {

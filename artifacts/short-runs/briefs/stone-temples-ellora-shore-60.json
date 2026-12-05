@@ -1,0 +1,82 @@
+{
+  "accountId": "default",
+  "templateId": "shorts_images_videos",
+  "runId": "stone-temples-ellora-shore-60",
+  "voiceMode": "solo",
+  "voice": {
+    "provider": "fish",
+    "language": "hi",
+    "voiceId": "015e4f0be89c4c7b834ac30876597fc0",
+    "speed": 1
+  },
+  "duration": 60,
+  "musicTrack": "none",
+  "narration": "एक मंदिर बनाने के लिए आप पत्थर जोड़ेंगे, या पत्थर हटाएँगे? भारत के शिल्पियों ने दोनों तरीके अपनाए। इन दो मंदिरों को ध्यान से देखिए।\nतमिलनाडु के महाबलीपुरम में, समुद्र के किनारे, एक मंदिर खड़ा है। इसके लिए शिल्पियों ने ग्रेनाइट के अलग-अलग पत्थर तराशे।\nअब देखिए, एक पत्थर दूसरे के ऊपर कैसे बैठता है। दीवार ऊपर उठती है। शिखर की परतें ऊपर की ओर सँकरी होती जाती हैं।\nमहाराष्ट्र के एलोरा में कैलास मंदिर के लिए शुरुआत बिल्कुल अलग थी। यहाँ सामने थी बेसाल्ट की एक पूरी पहाड़ी। शिल्पियों ने ऊपर से चट्टान काटना शुरू किया।\nआसपास का पत्थर हटाया, तो बीच का हिस्सा बचा रहा। उसी में से शिखर निकला। नीचे आँगन खुला। खंभे अपनी जगह पर ही तराशे गए।\nअब कैलास के आँगन को फिर देखिए। आप जहाँ चल सकते हैं, वहाँ भी कभी ठोस चट्टान थी। एक मंदिर में जुड़ा हुआ पत्थर देखिए। दूसरे में, हटाए गए पत्थर की जगह।",
+  "scenePlan": {
+    "version": 1,
+    "title": "प्राचीन भारत के मंदिर कैसे बने?",
+    "thumbnailPrompt": "Two Indian temple construction methods, cut stone blocks with an excavated monolithic temple in basalt.",
+    "scenes": [
+      {
+        "id": "stone_1",
+        "chapter": "दो मंदिर",
+        "role": "story",
+        "mediaType": "video",
+        "narration": "एक मंदिर बनाने के लिए आप पत्थर जोड़ेंगे, या पत्थर हटाएँगे? भारत के शिल्पियों ने दोनों तरीके अपनाए। इन दो मंदिरों को ध्यान से देखिए।",
+        "imagePrompt": "Two identified monuments side by side, Tamil Nadu Shore Temple and the monolithic Kailasa at Ellora, compare the two building methods.",
+        "videoPrompt": "Two identified monuments side by side, Tamil Nadu Shore Temple and the monolithic Kailasa at Ellora, compare the two building methods."
+      },
+      {
+        "id": "stone_2",
+        "chapter": "समुद्र किनारे",
+        "role": "story",
+        "mediaType": "video",
+        "narration": "तमिलनाडु के महाबलीपुरम में, समुद्र के किनारे, एक मंदिर खड़ा है। इसके लिए शिल्पियों ने ग्रेनाइट के अलग-अलग पत्थर तराशे।",
+        "imagePrompt": "Documentary photograph of the Shore Temple in Mahabalipuram, with the masonry courses clearly visible.",
+        "videoPrompt": "Documentary photograph of the Shore Temple in Mahabalipuram, with the masonry courses clearly visible."
+      },
+      {
+        "id": "stone_3",
+        "chapter": "पत्थर जोड़ना",
+        "role": "story",
+        "mediaType": "video",
+        "narration": "अब देखिए, एक पत्थर दूसरे के ऊपर कैसे बैठता है। दीवार ऊपर उठती है। शिखर की परतें ऊपर की ओर सँकरी होती जाती हैं।",
+        "imagePrompt": "A warm isometric architectural model of a Dravidian stepped tower, granite blocks visibly seating into successive courses.",
+        "videoPrompt": "A warm isometric architectural model of a Dravidian stepped tower, granite blocks visibly seating into successive courses."
+      },
+      {
+        "id": "stone_4",
+        "chapter": "एक ही चट्टान",
+        "role": "story",
+        "mediaType": "video",
+        "narration": "महाराष्ट्र के एलोरा में कैलास मंदिर के लिए शुरुआत बिल्कुल अलग थी। यहाँ सामने थी बेसाल्ट की एक पूरी पहाड़ी। शिल्पियों ने ऊपर से चट्टान काटना शुरू किया।",
+        "imagePrompt": "Overhead schematic of a basalt mass with a central block and the courtyard being excavated from the top.",
+        "videoPrompt": "Overhead schematic of a basalt mass with a central block and the courtyard being excavated from the top."
+      },
+      {
+        "id": "stone_5",
+        "chapter": "चट्टान हटाना",
+        "role": "story",
+        "mediaType": "video",
+        "narration": "आसपास का पत्थर हटाया, तो बीच का हिस्सा बचा रहा। उसी में से शिखर निकला। नीचे आँगन खुला। खंभे अपनी जगह पर ही तराशे गए।",
+        "imagePrompt": "Continuous cutaway of the stone mass revealing the stepped tower and a colonnade within an excavated courtyard.",
+        "videoPrompt": "Continuous cutaway of the stone mass revealing the stepped tower and a colonnade within an excavated courtyard."
+      },
+      {
+        "id": "stone_6",
+        "chapter": "आँगन में",
+        "role": "story",
+        "mediaType": "video",
+        "narration": "अब कैलास के आँगन को फिर देखिए। आप जहाँ चल सकते हैं, वहाँ भी कभी ठोस चट्टान थी। एक मंदिर में जुड़ा हुआ पत्थर देखिए। दूसरे में, हटाए गए पत्थर की जगह।",
+        "imagePrompt": "A real elevated view of Kailasa Temple at Ellora and a restrained highlight identifying the excavated courtyard; return to the two monuments for the final comparison.",
+        "videoPrompt": "A real elevated view of Kailasa Temple at Ellora and a restrained highlight identifying the excavated courtyard; return to the two monuments for the final comparison."
+      }
+    ]
+  },
+  "sources": [
+    "https://whc.unesco.org/en/list/249/",
+    "https://whc.unesco.org/en/list/243/",
+    "https://asi.nic.in/pages/WorldHeritageElloraCaves",
+    "https://smarthistory.org/the-multireligious-caves-at-ellora/"
+  ]
+}

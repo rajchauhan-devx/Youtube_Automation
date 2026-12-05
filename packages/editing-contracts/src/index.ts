@@ -374,6 +374,7 @@ export const Settings = z.strictObject({
   treatment: z.enum(['auto', 'archival', 'cinematic', 'map']).default('auto'),
   visualReview: z.boolean().default(true),
   graphicEngine: z.enum(['directed', 'generative']).default('directed'),
+  requireAnimatedGraphic: z.boolean().optional(),
   motionLevel: z.enum(['subtle', 'balanced', 'expressive', 'still']).default('balanced'),
   soundDesign: z.enum(['off', 'subtle', 'balanced', 'expressive']).default('off'),
 });
@@ -481,7 +482,34 @@ export function assertDocumentaryVisuals(project: EditingProject) {
   if (!project.artifacts.some(a => a.enabled && a.graphic?.kind === 'composition' && (a.graphic.composition?.layers.length || a.graphic.composition?.editorial)))
     throw new Error('Image-led documentary generation produced no enabled image compositions. Review the skipped visuals or regenerate; text-only export is blocked.');
 }
+export function hasAnimatedGraphic(artifact: ArtifactComposition): boolean {
+  const graph = artifact.sceneGraph;
+  if (!artifact.enabled || !graph) return false;
+  const moving = new Set(graph.nodes.filter(node => node.tracks.some(track =>
+    track.keyframes.some(frame => frame.value !== track.keyframes[0]?.value)
+  )).map(node => node.id));
+  const parents = new Map(graph.nodes.map(node => [node.id, node.parentId]));
+  return graph.nodes.some(node => {
+    if (node.kind === 'group' || node.kind === 'text') return false;
+    if ('paint' in node) {
+      const visible = (color?: string | null) => Boolean(color && !/^#[0-9a-f]{6}00$/i.test(color));
+      if (!visible(node.paint.fill) && !(visible(node.paint.stroke) && node.paint.strokeWidth > 0) &&
+        !node.paint.gradient?.stops.some(stop => visible(stop.color))) return false;
+    }
+    const seen = new Set<string>();
+    let id: string | undefined = node.id;
+    while (id && !seen.has(id)) {
+      if (moving.has(id)) return true;
+      seen.add(id);
+      id = parents.get(id);
+    }
+    return false;
+  });
+}
+
 export function assertGraphicsReviewed(project: EditingProject) {
+  if (project.settings.requireAnimatedGraphic && !project.artifacts.some(hasAnimatedGraphic))
+    throw new Error('AutoPilot requires at least one visible animated graphic on the scene imagery.');
   if (!project.settings.visualReview) return;
   const pending = project.artifacts.filter(a => a.enabled && (a.sceneGraph || (a.graphic && a.graphic.kind !== 'caption')) && a.visualReview?.status !== 'passed');
   if (pending.length) throw new Error(`Rendered vision review has not passed for ${pending.length} motion graphic(s). Retry visual review before exporting.`);

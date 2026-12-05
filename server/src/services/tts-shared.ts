@@ -184,6 +184,32 @@ export function splitIntoChunks(text: string, maxLen: number): string[] {
   return chunks;
 }
 
+/** Split speech to a UTF-8 byte budget while keeping graphemes intact. */
+export function splitSpeechTextByBytes(text: string, maxBytes: number): string[] {
+  if (!Number.isInteger(maxBytes) || maxBytes < 16) throw new TtsError('VALIDATION', 'Invalid speech chunk limit.');
+  const chunks: string[] = [];
+  let current = '';
+  const append = (part: string) => {
+    if (Buffer.byteLength(current + part, 'utf8') > maxBytes) {
+      if (current.trim()) chunks.push(current.trim());
+      current = '';
+    }
+    current += part;
+  };
+  for (const sentence of text.match(/[^।!?\.]+[।!?\.]*\s*|[।!?\.]+\s*/gu) || []) {
+    if (Buffer.byteLength(sentence, 'utf8') <= maxBytes) { append(sentence); continue; }
+    for (const word of sentence.match(/\S+\s*|\s+/gu) || []) {
+      if (Buffer.byteLength(word, 'utf8') <= maxBytes) { append(word); continue; }
+      for (const { segment } of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(word)) {
+        if (Buffer.byteLength(segment, 'utf8') > maxBytes) throw new TtsError('VALIDATION', 'A speech character exceeds the request limit.');
+        append(segment);
+      }
+    }
+  }
+  if (current.trim()) chunks.push(current.trim());
+  return chunks;
+}
+
 // Concatenate several PCM WAV buffers (same format) into a single WAV file.
 export function concatWavs(buffers: Buffer[]): Buffer {
   let fmtChunk: Buffer | null = null;
