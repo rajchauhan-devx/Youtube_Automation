@@ -21,14 +21,15 @@ test('image-only Shorts detection respects media settings and excludes mixed and
   assert.equal(isImageOnlyShorts({name:'Short - Mixed',autoPilotSettings:{media:{flowEnabled:true}}},'shorts'),false);
 });
 
-test('new image-only templates use selective callouts while long-form media defaults stay separate',()=>{
+test('new Short and Long AutoPilot runs enable script-directed graphics on stills',()=>{
   const settings=defaultAutoPilotSettings({name:'Short - Image only',section:'shorts'});
   AutoPilotSettingsSchema.parse(settings);
   assert.equal(settings.media.flowEnabled,false);assert.equal(settings.graphics.mode,'images');assert.equal(settings.graphics.enabled,true);assert.equal(settings.graphics.density,'balanced');
-  assert.match(settings.graphics.style,/allow zero graphics/);
+  assert.match(settings.graphics.style,/visual idea in the narration/);
   const longSettings=defaultAutoPilotSettings({name:'Image-only history',section:'long'});
   assert.equal(longSettings.media.flowEnabled,false);
-  assert.equal(longSettings.graphics.enabled,false);
+  assert.equal(longSettings.graphics.enabled,true);
+  assert.equal(defaultAutoPilotSettings({section:'shorts'}).graphics.enabled,true);
   assert.equal(longSettings.flowMusic.enabled,false);
   assert.equal(settings.flowMusic.enabled,false);
 });
@@ -75,6 +76,23 @@ test('AI planning receives optional scene metadata and channel policy, limits co
       assert.match(data.pacing,/not a target/);
     }finally{globalThis.fetch=oldFetch;if(oldKey===undefined)delete process.env.GEMINI_API_KEY;else process.env.GEMINI_API_KEY=oldKey;}
   });
+});
+
+test('required AutoPilot animation can come from a moving illustration or its parent', async () => {
+  const { assertGraphicsReviewed } = await import('@tubeflow/editing-contracts');
+  const tracks = [{keyframes:[{value:0},{value:1}]}];
+  const project = {settings:{requireAnimatedGraphic:true,visualReview:true},artifacts:[]};
+  assert.throws(() => assertGraphicsReviewed(project), /animated graphic/);
+  const nodes = [{id:'label',kind:'text',tracks}, {id:'water',kind:'shape',parentId:'diagram',tracks:[]}];
+  const artifact = {enabled:true,sceneGraph:{nodes},visualReview:{status:'passed'}};
+  project.artifacts.push(artifact);
+  assert.throws(() => assertGraphicsReviewed(project), /animated graphic/);
+  nodes.push({id:'diagram',kind:'group',tracks});
+  assert.doesNotThrow(() => assertGraphicsReviewed(project));
+  artifact.visualReview.status = 'unavailable';
+  assert.throws(() => assertGraphicsReviewed(project), /vision review/);
+  artifact.enabled = false;
+  assert.throws(() => assertGraphicsReviewed(project), /animated graphic/);
 });
 
 test.after(()=>fs.rmSync(temp,{recursive:true,force:true}));

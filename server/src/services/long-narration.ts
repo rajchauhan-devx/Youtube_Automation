@@ -1,4 +1,6 @@
+import { planSpeech } from './speech-plan.js';
 import { GOOGLE_TTS_REVISION } from './google-tts.js';
+import { FISH_TTS_REVISION, fishTtsModel } from './fish-tts.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -86,6 +88,7 @@ export async function assembleNarration(plan: ScenePlan, options: VoiceOptions, 
   });
 
   try {
+    const performances = resolveTtsProvider(options.provider) === 'flow' ? new Map<string, {acting:string;pace:number}>() : await planSpeech(plan, cache, signal);
     for (let i = 0; i < plan.scenes.length; i++) {
       const scene = plan.scenes[i];
       signal.throwIfAborted();
@@ -153,6 +156,7 @@ export async function assembleNarration(plan: ScenePlan, options: VoiceOptions, 
         continue;
       }
       // Continue a single spoken sentence across picture cuts. Bound the provider request size.
+      const firstIndex = i;
       const group = [scene];
       while (!isConv && i + 1 < plan.scenes.length && !/[।.!?…]["'”’)]*$/u.test(sceneText.trim())) {
         const next = plan.scenes[i + 1];
@@ -161,12 +165,13 @@ export async function assembleNarration(plan: ScenePlan, options: VoiceOptions, 
         sceneText += ' ' + next.narration;
         i++;
       }
+      const speechContext = { ...performances.get(scene.id), title: plan.title, chapter: scene.chapter, previous: plan.scenes[firstIndex-1]?.narration, next: plan.scenes[i+1]?.narration };
       const providerCast = options.cast || script?.autoPilotSettings?.voice?.cast;
       const assignedVoice = isConv && provider !== 'google' && sceneSpeaker && Object.hasOwn(providerCast || {},sceneSpeaker)
         ? providerCast[sceneSpeaker] : options.voice;
-      const key = hash({ version: 6, provider: ttsProviderName(provider),
+      const key = hash({ version: 8, speechContext, provider: ttsProviderName(provider),
         voiceId: provider === 'google' ? cast?.voiceId : assignedVoice,
-        synthesis: provider === 'google' ? GOOGLE_TTS_REVISION : undefined,
+        synthesis: provider === 'google' ? GOOGLE_TTS_REVISION : provider === 'fish' ? `${FISH_TTS_REVISION}:${fishTtsModel()}` : undefined,
         options, text: sceneText, speaker: sceneSpeaker, conversational: isConv });
       const pcm = containedFile(cache, `${key}.pcm`);
       const meta = `${pcm}.json`;
@@ -179,6 +184,7 @@ export async function assembleNarration(plan: ScenePlan, options: VoiceOptions, 
         const audio = await synthesize({
           ...options,
           text: sceneText,
+          speechContext,
           voice: assignedVoice,
           masterAfterAssembly: true,
           conversational: isConv,
@@ -189,7 +195,7 @@ export async function assembleNarration(plan: ScenePlan, options: VoiceOptions, 
         const temp = `${pcm}.partial`;
         try {
           signal.throwIfAborted();
-          await runMedia('ffmpeg', ['-v', 'error', '-y', '-i', source, '-vn', '-ac', '1', '-ar', '48000', '-c:a', 'pcm_s16le', '-f', 's16le', temp], signal);
+          await runMedia('ffmpeg', ['-v', 'error', '-y', '-i', source, '-vn', ...(provider === 'omni' && speechContext.pace ? ['-af', 'atempo=' + speechContext.pace] : []), '-ac', '1', '-ar', '48000', '-c:a', 'pcm_s16le', '-f', 's16le', temp], signal);
           const bytes = fs.readFileSync(temp);
           if (bytes.length < 3200 || bytes.length % 2) throw new Error(`Scene ${scene.id} produced empty or invalid audio.`);
           fs.renameSync(temp, pcm);

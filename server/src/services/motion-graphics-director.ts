@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { cityJourney } from './city-journey.js';
 import { store } from './store.js';
 import { currentWorkspace } from './workspace.js';
 import { getGeminiApiKey, chat } from './gemini.js';
@@ -18,7 +20,12 @@ export interface MotionDirectorSceneUpgrade {
   visualImpact: string;
 }
 
+export function motionDirectorInputHash(script: { scenePlan?: unknown; aiResponse?: string; autoPilotSettings?: { graphics?: unknown } }) {
+  return createHash('sha256').update(JSON.stringify([script.scenePlan, script.aiResponse, script.autoPilotSettings?.graphics])).digest('hex');
+}
+
 export interface MotionDirectorReport {
+  inputHash?: string;
   directorVision: string;
   channelProfile: string;
   sceneUpgrades: MotionDirectorSceneUpgrade[];
@@ -35,6 +42,7 @@ export interface RunMotionDirectorOptions {
   customInstructions?: string;
   apiKey?: string;
   model?: string;
+  forRender?: boolean;
 }
 
 /**
@@ -62,19 +70,18 @@ export async function runMotionGraphicsDirector(
 
   // 1. Extract scenes & current tags
   let scenes: any[] = [];
-  let parsedPackage: any = null;
+  const savedScenes = Array.isArray(script.scenePlan?.scenes) ? script.scenePlan.scenes : [];
   const rawText = script.aiResponse || script.extractedScript || script.narration || '';
-
-  try {
-    parsedPackage = parseSimpleTagPackage(rawText, { isImageOnly: true });
-    scenes = parsedPackage.scenes || [];
-  } catch (err) {
-    console.warn('[motion-director] Could not parse simple tag package, falling back to scenePlan:', err);
-    if (Array.isArray(script.scenePlan?.scenes)) {
-      scenes = script.scenePlan.scenes;
+  if (opts.forRender && savedScenes.length) {
+    scenes = savedScenes;
+  } else {
+    try {
+      scenes = parseSimpleTagPackage(rawText, { isImageOnly: true }).scenes || [];
+    } catch {
+      // Structured scripts may have no tagged text.
     }
+    if (!scenes.length) scenes = savedScenes;
   }
-
   if (scenes.length === 0) {
     throw new Error('Script does not contain readable scenes. Generate a preview script first.');
   }
@@ -108,7 +115,7 @@ YOUR SOLE MISSION:
 2. Overlays must NEVER cover the focal subject or caption zones. Use transparent vector graphics with glowing lines, dials, sweeps, and waveforms.
 3. MATCH CONTENT: the template must be justified by what is literally happening in the narration/visual shot of that scene (a voyage → route_trajectory; a vital-sign crisis → heartbeat_pulse; a percentage → circular_progress; a money figure → metric_ticker; a machine cutaway → temple_architecture; a decryption → matrix_rain).
 4. VARY: never use the same template on more than ~40% of scenes and never fall into a repeating sequence.
-5. BREATHING ROOM: scenes where the footage already tells the story get template "none". Target 50-75% of scenes carrying a graphic; the rest stay clean.
+5. BREATHING ROOM: scenes where the footage already tells the story get template "none". Choose a graphic only when it explains movement, a relationship, or a change. An entire sequence may stay clean.
 6. MINIMAL TEXT: "label" is OPTIONAL and must be at most 3-4 words grounded in that scene's narration (an entity name, a place, or a metric). Omit "label" entirely when a pure visual works. NEVER invent generic labels like "KEY INTEL", "CORE EVIDENCE" or "BREAKING".
 7. "metric" (optional): a number+unit that actually appears in that scene's narration (e.g. "-40°C", "800 NM", "94%"). Omit when no number exists.
 8. "cue" must be an EXACT contiguous phrase copied from that scene's narration (max 12 words).
@@ -163,7 +170,7 @@ OUTPUT ONLY A VALID JSON OBJECT (no markdown outside the JSON):
 
   // 3. Fallback Heuristic Director if LLM was unavailable or failed
   if (!directorPlan) {
-    directorPlan = generateHeuristicDirectorPlan(scenes, effectiveProfile, effectiveChannel);
+    directorPlan = generateHeuristicDirectorPlan(scenes, effectiveChannel);
   }
 
   // 4. Compile the Director's Motion Graphics and Update Scenes
@@ -173,16 +180,20 @@ OUTPUT ONLY A VALID JSON OBJECT (no markdown outside the JSON):
   for (const upgrade of directorPlan.upgrades) {
     const sIdx = upgrade.sceneIndex;
     const scene = updatedScenes[sIdx];
-    if (!scene) continue;
+    if (!scene || typeof upgrade.template !== 'string' || !upgrade.template.trim()) continue;
 
-    const canonicalTemplate = resolveCanonicalTemplateId(upgrade.template);
+    let canonicalTemplate = resolveCanonicalTemplateId(upgrade.template);
+    const route = ['city_route_map', 'route_trajectory'].includes(canonicalTemplate) && cityJourney(scene.narration || '');
+    if (route) canonicalTemplate = 'city_route_map';
+    else if (canonicalTemplate === 'city_route_map') canonicalTemplate = 'route_trajectory';
     if (canonicalTemplate === 'none' || canonicalTemplate === 'skip') {
       scene.motionGraphics = [{ templateId: 'none', type: 'none' }];
       continue;
     }
 
+    if (!MOTION_TEMPLATE_CATALOG.some(item => item.id === canonicalTemplate)) continue;
     const narration = scene.narration || '';
-    const cleanCue = upgrade.cue || narration.slice(0, 30);
+    const cleanCue = route ? route.cue : upgrade.cue || narration.slice(0, 30);
     const label = typeof upgrade.label === 'string' ? upgrade.label.trim().slice(0, 40) : '';
     const detail = upgrade.metric ? (upgrade.unit && !upgrade.metric.includes(upgrade.unit) ? `${upgrade.metric} ${upgrade.unit}`.trim() : upgrade.metric) : undefined;
 
@@ -225,6 +236,29 @@ OUTPUT ONLY A VALID JSON OBJECT (no markdown outside the JSON):
     } catch (compErr) {
       console.warn(`[motion-director] Error compiling template ${canonicalTemplate} for scene ${sIdx}:`, compErr);
     }
+  }
+
+  // 6. Build the Director's Audit Report
+  const report: MotionDirectorReport = {
+    directorVision: directorPlan.directorVision,
+    channelProfile: effectiveProfile,
+    sceneUpgrades: directorPlan.upgrades,
+    totalScenes: scenes.length,
+    activeGraphicsCount: compiledGraphics.length,
+    breathingRoomScenes: scenes.length - compiledGraphics.length,
+    completedAt: new Date().toISOString(),
+  };
+
+  if (opts.forRender) {
+    const current = store.getById<any>('scripts', scriptId);
+    if (!current || motionDirectorInputHash(current) !== motionDirectorInputHash(script) || current.editingProjectId ||
+        JSON.stringify(current.dynamicMotionGraphics) !== JSON.stringify(script.dynamicMotionGraphics)) {
+      throw new Error('The edit changed during motion planning.');
+    }
+    report.inputHash = motionDirectorInputHash(current);
+    const directed = { ...current, dynamicMotionGraphics: compiledGraphics, motionDirectorReport: report };
+    store.add('scripts', directed);
+    return { script: directed, graphics: compiledGraphics, report };
   }
 
   // 5. Reconstruct updated script text with revised <overlay[N]> tags
@@ -273,17 +307,6 @@ cue: ${mg.cuePhrase || sc.narration?.slice(0, 25) || ''}
       }
     }
   }
-
-  // 6. Build the Director's Audit Report
-  const report: MotionDirectorReport = {
-    directorVision: directorPlan.directorVision,
-    channelProfile: effectiveProfile,
-    sceneUpgrades: directorPlan.upgrades,
-    totalScenes: scenes.length,
-    activeGraphicsCount: compiledGraphics.length,
-    breathingRoomScenes: scenes.length - compiledGraphics.length,
-    completedAt: new Date().toISOString(),
-  };
 
   // 7. Persist to store (wiping out any lingering legacy text cards)
   const updatedScript = {
@@ -334,28 +357,17 @@ cue: ${mg.cuePhrase || sc.narration?.slice(0, 25) || ''}
 /**
  * Deterministic Heuristic Director Plan (offline fallback):
  * Content-driven — matches templates to narration keywords, derives labels from
- * the actual narration, and rotates through the full catalog with a stable
- * per-script seed so different videos never share the same fixed sequence.
+ * the actual narration, and leaves unmatched scenes clean.
  */
 function generateHeuristicDirectorPlan(
   scenes: any[],
-  profile: string,
   channel: string
 ): { directorVision: string; upgrades: MotionDirectorSceneUpgrade[] } {
   const upgrades: MotionDirectorSceneUpgrade[] = [];
 
-  // Channel-identity template pools — used as ordering preference, not as a fixed sequence.
-  const profilePools: Record<string, string[]> = {
-    against_the_odds: ['radar_compass', 'circular_progress', 'heartbeat_pulse', 'route_trajectory', 'sniper_lock', 'metric_ticker', 'verified_seal', 'alert_exclamation', 'gauge_needle', 'redacted_stamp'],
-    ancient_dharma: ['chakra_mandala', 'sanskrit_shloka_reveal', 'temple_architecture', 'historical_timeline', 'divine_weapon_showcase', 'victory_crest', 'ancient_scroll_unfurl', 'ancient_india_map', 'cosmic_universe_explainer', 'sacred_geometry_yantra'],
-    talvora: ['sound_wave', 'heartbeat_pulse', 'magnifying_glass', 'sniper_lock', 'redacted_stamp', 'verified_seal', 'question_mark', 'location_pin'],
-    blender_3d: ['temple_architecture', 'gauge_needle', 'circular_progress', 'metric_ticker', 'box_highlight', 'route_trajectory', 'verified_seal'],
-  };
-  const pool = profilePools[profile] || profilePools.against_the_odds;
-
   // Narration-keyword → template affinities (checked before the profile pool).
   const keywordAffinities: Array<[RegExp, string]> = [
-    [/(?:ship|voyage|ocean|sailed|crossed|route|march|journey|expedition|मार्ग|यात्रा)/i, 'route_trajectory'],
+    [/(?:\b(?:voyage|sailed|route|journey|expedition)\b|मार्ग|यात्रा)/i, 'route_trajectory'],
     [/(?:heart|pulse|bpm|vitals|cardiac|panic|breath|दिल|धड़कन)/i, 'heartbeat_pulse'],
     [/(?:\d+\s?%|percent|odds|probability|chance|margin|प्रतिशत)/i, 'circular_progress'],
     [/(?:\$|%|\d{2,}|crore|million|billion|surge|price|cost|करोड़|लाख)/i, 'metric_ticker'],
@@ -377,29 +389,9 @@ function generateHeuristicDirectorPlan(
     [/(?:chart|data|statistics|trend|graph|आँकड़े)/i, 'area_chart'],
   ];
 
-  // Stable per-script rotation seed so each video gets a different sequence.
-  const joined = scenes.map((s) => s.narration || '').join('|').slice(0, 4000);
-  let seed = 5381;
-  for (let i = 0; i < joined.length; i++) seed = ((seed << 5) + seed + joined.charCodeAt(i)) >>> 0;
-
-  const usedCounts = new Map<string, number>();
-  let poolCursor = seed % pool.length;
-
-  const pickTemplate = (narration: string, i: number): string => {
-    for (const [pattern, template] of keywordAffinities) {
-      if (pattern.test(narration)) {
-        // Avoid hammering one affinity template on every matching scene
-        const count = usedCounts.get(template) || 0;
-        if (count < Math.max(2, Math.ceil(scenes.length / 4))) {
-          usedCounts.set(template, count + 1);
-          return template;
-        }
-        break;
-      }
-    }
-    const template = pool[Math.floor(poolCursor) % pool.length];
-    poolCursor += 1 + (seed % 3); // uneven stride breaks fixed cycles
-    return template;
+  const pickTemplate = (narration: string): string => {
+    if (cityJourney(narration)) return 'city_route_map';
+    return keywordAffinities.find(([pattern]) => pattern.test(narration))?.[1] || 'none';
   };
 
   const placements = ['top-right', 'top-left', 'top', 'center'] as const;
@@ -408,8 +400,9 @@ function generateHeuristicDirectorPlan(
     const sc = scenes[i];
     const narration = sc.narration || '';
 
-    // Breathing room: keep ~1/3 of later scenes clean when the video is long enough
-    if (scenes.length >= 4 && i % 3 === 2) {
+    // An unmatched scene plays as photographed.
+    const template = pickTemplate(narration);
+    if (template === 'none') {
       upgrades.push({
         sceneIndex: i,
         template: 'none',
@@ -422,9 +415,6 @@ function generateHeuristicDirectorPlan(
       continue;
     }
 
-    const template = i === 0
-      ? pool[seed % pool.length] // hook scene still comes from the channel pool
-      : pickTemplate(narration, i);
     const metricMatch = narration.match(/[-+]?\d[\d,.]*\s?(?:°\s?[CF]|%|NM|km|kg|bpm|kHz|VPH|mm|crore|लाख|करोड़|वर्ष)?/i);
     const metric = metricMatch ? metricMatch[0].trim() : '';
     const label = deriveShortLabel(narration, 3) || '';
@@ -435,7 +425,7 @@ function generateHeuristicDirectorPlan(
       metric: metric || undefined,
       unit: '',
       label,
-      placement: placements[(i + seed) % placements.length] as any,
+      placement: placements[i % placements.length] as any,
       cue: narration.slice(0, 25),
       directorRationale: `Content-matched visual graphic for Scene ${i + 1} (${channel}).`,
       visualImpact: `Vector ${template.replace(/_/g, ' ')} overlay`

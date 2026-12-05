@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
 import { getGoogleAuthToken, isAdcConfigured } from './google-adc.js';
-import { cleanScriptForTTS, concatWavs, TtsError, type VoiceInfo } from './tts-shared.js';
+import { cleanScriptForTTS, concatWavs, splitSpeechTextByBytes, TtsError, type VoiceInfo } from './tts-shared.js';
 import { sanitizeHindiForTTS } from './hindi-pronunciation.js';
 
+import { speechDirection } from './speech-direction.js';
+
 const BASE = 'https://texttospeech.googleapis.com/v1';
-export const GOOGLE_TTS_REVISION = 'chirp3-hd-v1';
+export const GOOGLE_TTS_REVISION = 'gemini-3.1-flash-tts-preview';
 export const isGoogleTtsConfigured = isAdcConfigured;
 let catalog: { project: string; expires: number; voices: VoiceInfo[] } | undefined;
 const previews = new Map<string, Buffer>();
@@ -53,9 +55,9 @@ export async function getGoogleTtsVoices(language: 'en' | 'hi'): Promise<VoiceIn
       const lang = match[1] === 'hi-IN' ? 'hi' : 'en';
       const gender = voice.ssmlGender === 'MALE' ? 'male' : voice.ssmlGender === 'FEMALE' ? 'female' : 'neutral';
       return [{ id: voice.name, name: `${match[2]} · ${match[1] === 'hi-IN' ? 'Hindi' : match[1] === 'en-IN' ? 'Indian English' : 'US English'} · ${gender}`,
-        description: 'Google Chirp 3 HD narrator', language: lang, gender, source: 'provider', deletable: false,
+        description: 'Google Gemini directed narrator', language: lang, gender, source: 'provider', deletable: false,
         sampleText: lang === 'hi' ? 'नमस्ते! हर कहानी की शुरुआत एक सवाल से होती है। आज हम साथ मिलकर उसका जवाब खोजेंगे।' : 'Every story begins with a question. Today, we will discover the answer together.',
-        tags: ['Google Cloud', 'Chirp 3 HD'] }];
+        tags: ['Google Cloud', 'Gemini TTS'] }];
     });
     if (!voices.length) throw new TtsError('NO_OUTPUT', 'Google returned no Hindi or English Chirp 3 HD voices. Check Cloud Text-to-Speech availability.');
     catalog = { project: auth.projectId, expires: Date.now() + 15 * 60_000, voices: voices.sort((a, b) => a.name.localeCompare(b.name)) };
@@ -65,30 +67,9 @@ export async function getGoogleTtsVoices(language: 'en' | 'hi'): Promise<VoiceIn
   return matching;
 }
 
-/** Google limits input bytes, not characters. Keep Devanagari graphemes intact. */
 export function splitGoogleTtsText(text: string, maxBytes = 4500): string[] {
-  if (!Number.isInteger(maxBytes) || maxBytes < 16 || maxBytes > 5000) throw new TtsError('VALIDATION', 'Invalid speech chunk limit.');
-  const chunks: string[] = [];
-  let current = '';
-  const append = (part: string) => {
-    if (Buffer.byteLength(current + part, 'utf8') > maxBytes) {
-      if (current.trim()) chunks.push(current.trim());
-      current = '';
-    }
-    current += part;
-  };
-  for (const sentence of text.match(/[^।!?\.]+[।!?\.]*\s*|[।!?\.]+\s*/gu) || []) {
-    if (Buffer.byteLength(sentence, 'utf8') <= maxBytes) { append(sentence); continue; }
-    for (const word of sentence.match(/\S+\s*|\s+/gu) || []) {
-      if (Buffer.byteLength(word, 'utf8') <= maxBytes) { append(word); continue; }
-      for (const { segment } of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(word)) {
-        if (Buffer.byteLength(segment, 'utf8') > maxBytes) throw new TtsError('VALIDATION', 'A speech character exceeds the request limit.');
-        append(segment);
-      }
-    }
-  }
-  if (current.trim()) chunks.push(current.trim());
-  return chunks;
+  if (maxBytes > 5000) throw new TtsError('VALIDATION', 'Invalid speech chunk limit.');
+  return splitSpeechTextByBytes(text, maxBytes);
 }
 
 function validateWav(buffer: Buffer) {
@@ -124,7 +105,7 @@ function createSilentWav(durationSeconds = 2, sampleRate = 24000): Buffer {
   return buffer;
 }
 
-export async function synthesizeGoogleTts(text: string, voice: string | undefined, language: 'en' | 'hi', speed = 1): Promise<Buffer> {
+export async function synthesizeGoogleTts(text: string, voice: string | undefined, language: 'en' | 'hi', speed = 1, direction = speechDirection()): Promise<Buffer> {
   if (typeof text !== 'string' || !text.trim() || text.length > 50_000) throw new TtsError('VALIDATION', 'Narration must contain 1–50,000 characters.');
   if (!Number.isFinite(speed) || speed < 0.75 || speed > 1.5) throw new TtsError('VALIDATION', 'Speech speed must be between 0.75 and 1.5.');
   
@@ -156,10 +137,10 @@ export async function synthesizeGoogleTts(text: string, voice: string | undefine
     validateWav(audio);
     buffers.push(audio);
   } else {
-    for (const chunk of splitGoogleTtsText(cleaned)) {
+    for (const chunk of splitGoogleTtsText(cleaned, 3900)) {
       const data = await request('text:synthesize', auth, {
-        input: { text: chunk },
-        voice: { languageCode: selected.id.split('-Chirp3-')[0], name: selected.id },
+        input: { text: chunk, prompt: direction },
+        voice: { languageCode: selected.id.split('-Chirp3-')[0], name: selected.id.split('-Chirp3-HD-')[1], modelName: GOOGLE_TTS_REVISION },
         audioConfig: { audioEncoding: 'LINEAR16', sampleRateHertz: 24000, ...(speed === 1 ? {} : { speakingRate: speed }) },
       });
       const audio = Buffer.from(typeof data.audioContent === 'string' ? data.audioContent : '', 'base64');
@@ -187,8 +168,8 @@ export async function previewGoogleTts(text: string, voice: string | undefined, 
 export async function googleTtsStatus() {
   try {
     await getGoogleTtsVoices('hi');
-    return { online: true, ready: true, state: 'ready' as const, model: 'Chirp 3 HD' };
+    return { online: true, ready: true, state: 'ready' as const, model: GOOGLE_TTS_REVISION };
   } catch (error) {
-    return { online: false, ready: false, state: 'error' as const, model: 'Chirp 3 HD', error: error instanceof Error ? error.message : 'Google speech is unavailable.' };
+    return { online: false, ready: false, state: 'error' as const, model: GOOGLE_TTS_REVISION, error: error instanceof Error ? error.message : 'Google speech is unavailable.' };
   }
 }

@@ -2,11 +2,12 @@ import { defaultGoogleVoice } from './voice-settings.js';
 import { detectChannelMotionKey } from '@tubeflow/editing-contracts';
 import { z } from 'zod';
 import { editingPreset, validateEditingSettings, type EditingSettings } from './auto-edit.js';
-import { SELECTIVE_MOTION_DIRECTION, isImageOnlyShorts } from './motion-editorial-policy.js';
 import { defaultPresenter, type PresenterSettings } from './presenter-settings.js';
 import { videoProviders } from './video-providers.js';
 
-export const VoiceProvider = z.enum(['default', 'google', 'edge', 'openrouter', 'omni', 'flow', 'sarvam', 'elevenlabs']);
+const AUTOPILOT_MOTION_DIRECTION = 'Animate the clearest visual idea in the narration over the scene image. Draw a route, trace a movement, reveal a comparison, or illustrate a process when the script supports it. Keep the subject visible and leave other beats room to breathe.';
+
+export const VoiceProvider = z.enum(['default', 'google', 'edge', 'openrouter', 'omni', 'flow', 'sarvam', 'elevenlabs', 'fish']);
 
 export function isAncientDharmaShorts(profile: string, channel: Parameters<typeof detectChannelMotionKey>[0]) {
   return profile === 'shorts' && detectChannelMotionKey(channel) === 'ancient_dharma';
@@ -124,14 +125,13 @@ export const AutoPilotSettingsSchema = z.strictObject({
 export type AutoPilotSettings = z.infer<typeof AutoPilotSettingsSchema>;
 
 export function defaultAutoPilotSettings(script: { section?: string; name?: string; conversational?: boolean; isConversational?: boolean; prompts?: { content?: string }[]; videoImportsEnabled?: boolean; enableSubtitles?: boolean; editing?: EditingSettings; presenter?: PresenterSettings; generatedAudio?: { voice?: string; language?: string }[]; youtubeExport?: { privacyStatus?: 'private' | 'unlisted' | 'public'; publishMode?: 'now' | 'schedule'; scheduledPublishAt?: string }; ttsVolume?: number } = {}): AutoPilotSettings {
-  const imageOnly = isImageOnlyShorts(script, script.section || 'shorts');
   const flowOptIn = Boolean(script.conversational ?? script.isConversational);
   return {
     version: 1,
     media: { imageProvider: 'google', imageQuality: 'standard', seedMode: 'random', seed: 42, flowEnabled: flowOptIn, flowResolution: '720p', flowDuration: 8, videoProvider: 'google-flow', vidsUseReference: false, allowImageFallback: true, videoOnly: false },
     voice: { provider: 'google', language: 'auto', voiceId: defaultGoogleVoice(script.generatedAudio?.[0]?.language === 'hi' ? 'hi' : 'en'), rate: 0, pitch: 0, speed: 1 },
     captions: script.enableSubtitles === true ? 'motion' : 'off',
-    graphics: { enabled: imageOnly, mode: 'images', density: 'balanced', treatment: 'auto', style: SELECTIVE_MOTION_DIRECTION, model: '' },
+    graphics: { enabled: script.section !== 'mixed', mode: 'images', density: 'balanced', treatment: 'auto', style: AUTOPILOT_MOTION_DIRECTION, model: '' },
     editing: { mode: script.editing?.enabled ? 'custom' : 'story', settings: script.editing || { ...editingPreset('cinematic'), motion: 'balanced', transitionSeconds: 0.35, bookendFades: false, colorLook: 'none' } },
     audio: { music: 'auto', musicVolume: 0.10, voiceVolume: script.ttsVolume ?? 1 },
     youtube: {

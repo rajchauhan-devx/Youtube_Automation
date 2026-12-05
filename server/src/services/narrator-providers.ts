@@ -1,5 +1,7 @@
 import { TtsError, type VoiceInfo } from './tts-shared.js';
 
+import type { SpeechContext } from './speech-direction.js';
+
 type NarratorProvider = 'sarvam' | 'elevenlabs';
 export function narratorKey(provider: NarratorProvider) {
   return (provider === 'sarvam' ? process.env.SARVAM_API_KEY : process.env.ELEVENLABS_API_KEY)?.trim();
@@ -23,11 +25,11 @@ export async function narratorVoices(provider: NarratorProvider, language: 'en' 
   }
   return rows.map(v=>({...v,language,gender:'neutral',description:provider+' narrator',sampleText:language==='hi'?'ज़रा इस चुनाव को देखिए।':'Consider the choice in front of him.'}));
 }
-export async function narratorTake(provider: NarratorProvider, text: string, language: 'en'|'hi', voice?: string, speed=1) {
+export async function narratorTake(provider: NarratorProvider, text: string, language: 'en'|'hi', voice?: string, speed=1, context?: SpeechContext) {
   if(!voice || !/^[\w-]+$/.test(voice)) throw new TtsError('VALIDATION','Select a narrator voice for this engine.');
   if(provider==='elevenlabs') {
     const r=await request(provider,'https://api.elevenlabs.io/v1/text-to-speech/'+voice+'?output_format=mp3_44100_128',{
-      model_id:'eleven_multilingual_v2',text,voice_settings:{speed:Math.max(0.7,Math.min(1.2,speed))},
+      model_id:'eleven_multilingual_v2',text,previous_text:context?.previous,next_text:context?.next,voice_settings:{speed:Math.max(0.7,Math.min(1.2,speed))},
     });
     return {buffer:Buffer.from(await r.arrayBuffer()),ext:'mp3' as const};
   }

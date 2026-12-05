@@ -3,7 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { runMedia } from './media-process.js';
 
-export const VOICE_CLEANUP_FILTER = 'highpass=f=80,agate=threshold=0.015:ratio=2:range=0.05,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000';
+const LEVEL_FILTER = 'loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000';
+const BREATH_GATE = 'agate=threshold=0.015:ratio=2:range=0.05';
+export const VOICE_CLEANUP_FILTER = `highpass=f=80,${BREATH_GATE},${LEVEL_FILTER}`;
 
 /**
  * Applies broadcast audio cleanup to raw TTS voice output:
@@ -38,7 +40,12 @@ export async function cleanVoiceAudioFile(inputPath: string, outputPath: string,
   }
 }
 
-export async function cleanVoiceAudioBuffer(inputBuffer: Buffer, ext: 'wav' | 'mp3' = 'wav', signal?: AbortSignal): Promise<Buffer> {
+export async function cleanVoiceAudioBuffer(
+  inputBuffer: Buffer,
+  ext: 'wav' | 'mp3' = 'wav',
+  signal?: AbortSignal,
+  { pace = 1, preserveBreaths = false }: { pace?: number; preserveBreaths?: boolean } = {},
+): Promise<Buffer> {
   if (!inputBuffer || inputBuffer.length < 500) return inputBuffer;
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-cleanup-'));
   const inFile = path.join(tmpDir, `raw.${ext}`);
@@ -48,12 +55,13 @@ export async function cleanVoiceAudioBuffer(inputBuffer: Buffer, ext: 'wav' | 'm
     fs.writeFileSync(inFile, inputBuffer);
     const audioCodec = ext === 'mp3' ? 'libmp3lame' : 'pcm_s16le';
     const extraArgs = ext === 'mp3' ? ['-b:a', '192k'] : [];
+    const filter = preserveBreaths ? `highpass=f=80,${LEVEL_FILTER}` : VOICE_CLEANUP_FILTER;
 
     await runMedia('ffmpeg', [
       '-v', 'error',
       '-y',
       '-i', inFile,
-      '-af', VOICE_CLEANUP_FILTER,
+      '-af', pace === 1 ? filter : `atempo=${pace},${filter}`,
       '-ar', '48000',
       '-c:a', audioCodec,
       ...extraArgs,

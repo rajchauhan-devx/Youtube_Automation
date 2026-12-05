@@ -1,4 +1,5 @@
 import { narratorKey } from '../services/narrator-providers.js';
+import { isFishTtsConfigured } from '../services/fish-tts.js';
 import { isGoogleTtsConfigured } from '../services/google-tts.js';
 import { Router } from 'express';
 import { presenterGuard } from '../services/presenter-guard.js';
@@ -23,6 +24,7 @@ import {
   startOmniVoice,
   stopOmniVoice,
   TTS_PROVIDER,
+  TTS_PROVIDERS,
   resolveTtsProvider,
   ttsProviderName,
   TtsError,
@@ -35,8 +37,8 @@ ttsRouter.use((req, res, next) => {
 });
 ttsRouter.get('/providers', (_req, res) => res.json({
   defaultProvider: TTS_PROVIDER,
-  providers: ['google', 'edge', 'openrouter', 'omni', 'flow', 'sarvam', 'elevenlabs'].map(id => ({ id, name: ttsProviderName(resolveTtsProvider(id)),
-    configured: id === 'sarvam' || id === 'elevenlabs' ? Boolean(narratorKey(id)) : id === 'google' ? isGoogleTtsConfigured() : id === 'flow' ? true : id !== 'openrouter' || Boolean(process.env.OPENROUTER_API_KEY?.trim()),
+  providers: TTS_PROVIDERS.map(id => ({ id, name: ttsProviderName(id),
+    configured: id === 'fish' ? isFishTtsConfigured() : id === 'sarvam' || id === 'elevenlabs' ? Boolean(narratorKey(id)) : id === 'google' ? isGoogleTtsConfigured() : id !== 'openrouter' || Boolean(process.env.OPENROUTER_API_KEY?.trim()),
     kind: id === 'omni' ? 'local' : id === 'flow' ? 'native' : 'cloud',
   })),
 }));
@@ -118,10 +120,11 @@ ttsRouter.get('/voices', async (req, res, next) => {
     res.status(400).json({ error: 'language must be "hi" or "en"' }); return;
   }
   try {
-    const voices = await getVoices(language, req.query.provider as string | undefined);
-    const localVoices = (language === 'hi' || language === 'en') ? readLocalVoiceMetadata(language) : [];
+    const provider = resolveTtsProvider(req.query.provider as string | undefined);
+    const voices = await getVoices(language, provider);
+    const localVoices = provider !== 'fish' && (language === 'hi' || language === 'en') ? readLocalVoiceMetadata(language) : [];
     const allVoices = [...localVoices, ...voices.filter(v => !localVoices.some(lv => lv.id === v.id))];
-    res.json({ voices: allVoices, provider: ttsProviderName(resolveTtsProvider(req.query.provider as string | undefined)) });
+    res.json({ voices: allVoices, provider: ttsProviderName(provider) });
   } catch (error) {
     if (error instanceof TtsError) { res.status(statusCode[error.code] || 500).json({ error: error.message, code: error.code }); return; }
     next(error);

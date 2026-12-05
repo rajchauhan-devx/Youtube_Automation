@@ -333,6 +333,7 @@ async function submitFlowJob(spec: FlowJobSpec, options: FlowProductionOptions):
       const spokenText = stripSpeakerTags(scene.narration || '').trim();
 
       if (!isNarrator && spokenText) {
+        prompt += ' Deliver the line as a spontaneous reaction to what is happening in this scene. Let the meaning shape the emphasis and keep the performance conversational.';
         // Talking character scene: generate native Hindi voice & natural lip sync in Google Flow
         if (!prompt.includes(spokenText)) {
           prompt = `${prompt}. The character speaks clearly in an authentic Hindi voice with natural lip-sync, delivering the spoken Hindi dialogue: "${spokenText}". Natural mouth and jaw movements in sync with the spoken Hindi words, clean vocal dialogue audio, ambient room tone, no background music. Strictly clean cinematic visual: NO on-screen subtitles, NO captions, NO text overlays, NO typography.`;

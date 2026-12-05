@@ -484,11 +484,11 @@ export function AutoPilotSettingsPanel({
           }}
         />
         {effectiveProvider === 'google' && (
-          <p className="text-xs text-muted">Google Chirp 3 HD · Hindi and English. Previews count toward Google’s monthly character allowance. Repeated previews with the same text, voice and speed are cached.</p>
+          <p className="text-xs text-muted">Google Gemini TTS uses automatic delivery direction. Google Cloud bills previews and generation.</p>
         )}
         {!configured && (
           <p role="alert" className="text-xs text-amber-300">
-            {effectiveProvider === 'google' ? 'Configure Google Cloud credentials and enable the Cloud Text-to-Speech API, then refresh voices.' : 'Add this engine’s API key in Setup before running.'}
+            {effectiveProvider === 'google' ? 'Configure Google Cloud credentials and enable the Cloud Text-to-Speech API, then refresh voices.' : effectiveProvider === 'fish' ? 'Set FISH_API_KEY in server/.env and restart the studio.' : 'Add this engine’s API key in Setup before running.'}
           </p>
         )}
         {voiceError && <p role="alert" className="text-xs text-red-300">{voiceError}</p>}
@@ -501,7 +501,7 @@ export function AutoPilotSettingsPanel({
                 <NumberInput label="Pitch (Hz)" min={-12} max={12} value={value.voice.pitch} onChange={pitch => patch('voice', { pitch })} />
               </>
             )}
-            {(effectiveProvider === 'openrouter' || effectiveProvider === 'google') && (
+            {['openrouter', 'google', 'fish'].includes(effectiveProvider) && (
               <NumberInput label="Speech speed" min={0.75} max={1.5} step={0.05} value={value.voice.speed} onChange={speed => patch('voice', { speed })} />
             )}
           </div>
@@ -888,15 +888,15 @@ export function AutoPilotSettingsPanel({
         {value.captions === 'motion' && (
           <p className="text-xs text-muted">Animated phrases follow measured scene audio; word timing within each scene is estimated.</p>
         )}
-        <Toggle label="Add optional graphics" checked={value.graphics.enabled} onChange={enabled => patch('graphics', { enabled })} />
-        <p className="text-xs text-muted">Off keeps your scene footage clean. When enabled, graphics are added only where useful; skipped graphics never block the video.</p>
+        <Toggle label="Add motion graphics" checked={value.graphics.enabled} onChange={enabled => patch('graphics', { enabled })} />
+        <p className="text-xs text-muted">AutoPilot uses your script and narration to animate graphics over scene images and include them in the final video.</p>
         {value.graphics.enabled && (
           <>
             <Select
               label="Graphics type"
               value={value.graphics.mode}
               choices={[
-                ['images', '🎬 Pure Visual Vector Overlays (HUD, Route, Pulse, Gauges, Seals)'],
+                ['images', 'Script-directed motion graphics'],
                 ['callouts', 'Titles, numbers & callouts'],
               ]}
               onChange={mode =>
@@ -905,7 +905,7 @@ export function AutoPilotSettingsPanel({
                   style:
                     mode === 'callouts'
                       ? 'Use restrained titles, statistics and source-grounded callouts that support the spoken story.'
-                      : 'AI Motion Graphics Director: Pure visual vector graphics (Radar HUD, Route Trajectory, Heartbeat Pulse, Survival Gauges, Seals). Zero text boxes, zero dark cards.',
+                      : 'Animate the relationships, changes, and details described by the narration using the available scene images. Keep labels brief and leave room for the subject.',
                 })
               }
             />

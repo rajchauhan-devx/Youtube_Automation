@@ -100,7 +100,7 @@ export function buildHyperFramesComposition(opts: HyperFramesBuildOptions): stri
         continue;
       }
       // Recompile motion templates with the exact timeline startSec and duration
-      const compiled = compileDynamicMotionGraphic(dm, {
+      const compiled = compileDynamicMotionGraphic({ ...dm, durationSec: sceneDuration }, {
         width,
         height,
         fps,

@@ -145,9 +145,6 @@ export async function runTwoStepVerification(
     });
   } catch (err) {
     console.warn('[two-step-verifier] Dynamic motion decision warning:', err);
-  }
-
-  if (motionGraphics.length === 0) {
     motionGraphics = decideHeuristicMotionGraphics(scenes, effectiveChannel);
   }
 
