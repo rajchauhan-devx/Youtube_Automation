@@ -50,7 +50,6 @@ from lib.props import (
     build_prairie_environment,
     build_mud_pump,
     build_blowout_preventer,
-    build_pumpjack,
     build_rock_sponge,
     add_beam_between_points,
     add_smooth_subdiv,
@@ -67,8 +66,8 @@ from lib.cameras import (
     setup_camera_subterranean,
     setup_camera_macro_sponge,
     setup_camera_cellar_bop,
-    setup_camera_pumpjack_profile,
 )
+from lib.oilfield import build_oilfield_shot
 from lib.vfx import (
     build_dynamic_gusher,
     build_chalk_underground_lake,
@@ -97,7 +96,7 @@ def parse_args():
     parser.add_argument("--shot", type=int, default=1, choices=list(range(1, 17)))
     parser.add_argument("--fps", type=int, default=24)
     parser.add_argument("--output_path", type=str, required=True)
-    parser.add_argument("--samples", type=int, default=8)
+    parser.add_argument("--samples", type=int)
     return vars(parser.parse_args(raw_args))
 
 def clean_scene():
@@ -477,23 +476,8 @@ def build_shot_15(duration_frames):
     setup_camera_cellar_bop()
 
 def build_shot_16(duration_frames):
-    """
-    Shot 16: Walking Beam Pump Jack (1-389 frames, 16.21s)
-    Complete nodding donkey pumpjack rocking rhythmically over the Texas oilfield.
-    """
-    setup_lighting(bpy.context.scene, "daylight")
-    build_prairie_environment()
-    build_cutaway_block(height=7.0, width=16.0, depth=10.0)
-    
-    # Main Foreground Walking Beam Pumpjack
-    build_pumpjack(location=(0.0, 2.4, 0.0), scale=1.2, animated=True, total_frames=duration_frames)
-    
-    # Secondary Background Nodding Units
-    for b_idx, (bx, by) in enumerate([(-7.5, 7.5), (7.8, 8.2), (-11.0, 12.0), (12.5, 11.5)]):
-        build_pumpjack(location=(bx, by, 0.0), scale=0.75, animated=True, total_frames=duration_frames)
-        
-    # Profile Camera Framing Pumpjack
-    setup_camera_pumpjack_profile()
+    """Show the complete surface pumping mechanism in a daylight oilfield."""
+    build_oilfield_shot(bpy.context.scene, duration_frames)
 
 # =============================================================================
 # MAIN ENTRYPOINT
@@ -523,13 +507,21 @@ def main():
     shot_idx = args.get("shot", 1)
     fps = args.get("fps", 24)
     output_path = args.get("output_path")
-    samples = args.get("samples", 8)
+    samples = args.get("samples")
+    if samples is None:
+        samples = 24 if shot_idx == 16 else 8
     
     total_frames = SHOT_DURATIONS.get(shot_idx, 48)
+    duration = args.get("duration")
+    if shot_idx == 16 and duration is not None:
+        total_frames = max(1, round(fps * float(duration)))
     
     clean_scene()
     scene = bpy.context.scene
     setup_render_engine(scene, fps, total_frames, output_path, samples)
+    if shot_idx == 16:
+        scene.render.resolution_x = 1080
+        scene.render.resolution_y = 1920
     
     shot_builders = {
         1: build_shot_1,
