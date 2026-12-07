@@ -88,9 +88,6 @@ def verify(probe, path, width, height, fps, frames):
 
 
 def caption(ffmpeg, raw, out, overlays, directory, width, height):
-    if not overlays:
-        raw.replace(out)
-        return
     args = [ffmpeg, "-v", "error", "-nostdin", "-i", str(raw)]
     filters = []
     for i, item in enumerate(overlays, 1):
@@ -101,8 +98,11 @@ def caption(ffmpeg, raw, out, overlays, directory, width, height):
             enabled += f"*lt(n,{overlays[i]['startFrame']})"
         previous = "0:v" if i == 1 else f"v{i-1}"
         filters.append(f"[{previous}][caption{i}]overlay=enable='{enabled}'[v{i}]")
-    args.extend(["-filter_complex", ";".join(filters), "-map", f"[v{len(overlays)}]", "-an",
-                 "-c:v", "libx264", "-crf", "16", "-preset", "fast", "-pix_fmt", "yuv420p", str(out)])
+    if filters:
+        args.extend(["-filter_complex", ";".join(filters), "-map", f"[v{len(overlays)}]"])
+    else:
+        args.extend(["-map", "0:v:0"])
+    args.extend(["-an", "-c:v", "libx264", "-crf", "16", "-preset", "fast", "-pix_fmt", "yuv420p", str(out)])
     subprocess.run(args, check=True)
 
 
