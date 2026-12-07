@@ -9,3 +9,5 @@ Seven scenes, 49 seconds, 30 fps. The original cut and its sunlit revision used 
 **Art sources.** The river valley uses Poly Haven's Pizzo Pernice HDRI, Leafy Grass, Forest Ground 04, Sandstone Blocks 05, Rock Boulder Dry, Bark Brown 02, Dead Tree Trunk and a foliage image rendered from Tree Small 02. The H.264 export contains no audio. [Poly Haven asset license](https://polyhaven.com/license)
 
 **Precast beam, 00:43.7–00:46.6.** The original angle switched to the bearing after placement. The revised cut shows the gap closing, holds the girder still on the bearing, then follows the lifting line as it bows. The slings are keyframed for this illustration. [Matched seven-second takes](review/beam-motion.mp4)
+
+**Riverbank, 00:02.9.** The earlier bank had a smooth waterline and evenly rounded rocks. The new terrain uses individual scanned boulders, a pebble surface, patches of grass and three-dimensional trees. Wide shots use reduced-detail meshes linked to the [shared library](../../assets/polyhaven/README.md). The bridge, lighting, lenses and camera paths are the same. [Opening frame comparison](review/riverbank.jpg)
