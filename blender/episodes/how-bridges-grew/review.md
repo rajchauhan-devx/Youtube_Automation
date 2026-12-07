@@ -7,3 +7,5 @@ Seven scenes, 49 seconds, 30 fps. The original cut and its sunlit revision used 
 **Motion, 00:09.6–00:13.0.** The camera cuts in while the keystone descends, then pulls back to show the centering coming away. Use the stone-arch preview to review the timing through both cuts. This is an illustrative reconstruction of the sequence.
 
 **Art sources.** The river valley uses Poly Haven's Pizzo Pernice HDRI, Leafy Grass, Forest Ground 04, Sandstone Blocks 05, Rock Boulder Dry, Bark Brown 02, Dead Tree Trunk and a foliage image rendered from Tree Small 02. The H.264 export contains no audio. [Poly Haven asset license](https://polyhaven.com/license)
+
+**Precast beam, 00:43.7–00:46.6.** The original angle switched to the bearing after placement. The revised cut shows the gap closing, holds the girder still on the bearing, then follows the lifting line as it bows. The slings are keyframed for this illustration. [Matched seven-second takes](review/beam-motion.mp4)

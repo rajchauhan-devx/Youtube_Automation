@@ -6,6 +6,7 @@ Read this before storyboarding. After reviewing an export, add the episode, shot
 | --- | --- | --- |
 | The red truss and train separated more clearly from the river after the lighting and material pass. | [Railway truss at 00:19.8, same frame before and after](episodes/how-bridges-grew/review/lighting.jpg) | Compare one close shot and one wide shot under the proposed lighting. Check painted steel, stone and water independently, with captions visible. |
 | The stone arch is easiest to follow when the close-up holds through keystone placement and the following angle shows the supports clearing. | [Bridge episode review](episodes/how-bridges-grew/review.md), stone-arch | For a new mechanism, put its decisive contact point in frame and hold long enough to see what moves next. Review at normal speed. |
+| A lifting line can show when a load changes support. The revised girder stays seated as the spreader lowers and the slings bow. | [Matched seven-second takes](episodes/how-bridges-grew/review/beam-motion.mp4), precast-beam, 00:02–00:04.6 within the shot | Stage the approach, contact and release. Keep both attachment points continuous and hold through the first visible change in tension. |
 
 ## Open experiments
 
