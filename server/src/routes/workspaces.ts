@@ -14,6 +14,8 @@ import { llmRouter } from './llm.js';
 import { mediaImportRouter } from './media-import.js';
 import { presenterRouter } from './presenter.js';
 import { editingRouter } from './editing.js';
+import { directorRouter } from './director.js';
+import { extraPopupsRouter } from './extra-popups.js';
 
 import { moviesRouter } from './movies.js';
 import { flowRouter } from './flow.js';
@@ -44,6 +46,8 @@ workspacesRouter.use('/flow-music', flowMusicRouter);
 workspacesRouter.use('/render', renderRouter);
 workspacesRouter.use('/presenter', presenterRouter);
 workspacesRouter.use('/editing', editingRouter);
+workspacesRouter.use('/director', directorRouter);
+workspacesRouter.use('/extra-popups', extraPopupsRouter);
 workspacesRouter.use('/tts', ttsRouter);
 workspacesRouter.use('/youtube', youtubeRouter);
 workspacesRouter.use('/facebook', facebookRouter);

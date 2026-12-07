@@ -81,16 +81,39 @@ function cutaway(t,phase){ // One basalt mass, an excavated margin, and the towe
 }
 function phHead(name,fx,fy,zoom){photo(name,0,0,W,H,fx,fy,zoom);shade(0,380,'rgba(10,20,18,.86)','rgba(10,20,18,0)');shade(750,530,'rgba(10,20,18,0)','rgba(7,19,18,.92)');}
 function pillPhoto(name,x,y,w,h,fx,fy,zoom){photo(name,x,y,w,h,fx,fy,zoom);c.fillStyle=grad(0,y+h*.54,0,y+h,[[0,'rgba(0,0,0,0)'],[1,'rgba(6,18,20,.72)']]);c.fillRect(x,y+h*.54,w,h*.46)}
+function ring(x,y,r,p=1,col=gold){c.save();c.globalAlpha=.88*p;c.strokeStyle=col;c.lineWidth=4;c.beginPath();c.arc(x,y,r*(.88+.12*p),0,Math.PI*2);c.stroke();c.restore()}
+function arrow(a,b,p=1,col=gold,w=5){const x=a[0]+(b[0]-a[0])*p,y=a[1]+(b[1]-a[1])*p;c.save();c.globalAlpha=.9;c.strokeStyle=col;c.fillStyle=col;c.lineWidth=w;c.beginPath();c.moveTo(...a);c.lineTo(x,y);c.stroke();if(p>.08){const ang=Math.atan2(b[1]-a[1],b[0]-a[0]),s=15;c.beginPath();c.moveTo(x,y);c.lineTo(x-s*Math.cos(ang-.45),y-s*Math.sin(ang-.45));c.lineTo(x-s*Math.cos(ang+.45),y-s*Math.sin(ang+.45));c.closePath();c.fill()}c.restore()}
+function pulse(x,y,r,t,col=aqua){const p=(Math.sin(t*4.5)+1)/2;ring(x,y,r+10*p,.38+.62*p,col);dot(x,y,3+4*p,col)}
+function spotlight(x,y,w,h,p){c.save();c.globalAlpha=.16+.13*Math.sin(p*Math.PI);c.fillStyle='#f8d28b';c.beginPath();c.ellipse(x,y,w,h,0,0,Math.PI*2);c.fill();c.restore()}
+function sweep(y,p,col=aqua){c.save();c.globalAlpha=.85;c.strokeStyle=col;c.lineWidth=3;c.setLineDash([18,12]);c.lineDashOffset=-p*160;c.beginPath();c.moveTo(35,y);c.lineTo(685,y-34*Math.sin(p*Math.PI));c.stroke();c.restore()}
 window.draw=(i,t,d)=>{
  c.globalAlpha=1;c.lineCap='round';c.lineJoin='round';plate();
- if(i===0){pillPhoto('shore',0,0,720,636,.44,.50,1.015+t*.005);pillPhoto('wide',0,638,720,642,.57,.50,1.06-t*.005);shade(0,220,'rgba(6,18,21,.88)','rgba(6,18,21,0)');tag('01','भारतीय स्थापत्य');txt('मंदिर कैसे बने?',46,178,70);
- txt('पत्थर जोड़कर',48,587,49,paper);txt('चट्टान तराशकर',48,1168,49,paper);const k=span(.1,1.4,t);line([38,636],[38+640*k,636],gold,3);}
- if(i===1){phHead('shore',.355+.022*t/d,.5,1.02+.12*t/d);tag('02','तमिलनाडु');headline('तट मंदिर','महाबलीपुरम');caption('ग्रेनाइट के पत्थर','अलग-अलग तराशे हुए खंड');}
- if(i===2){tag('03','संरचनात्मक मंदिर');headline('पत्थर पर पत्थर');model(t,true);miniNote();caption('नीचे चौड़ा आधार','ऊपर सँकरी होती परतें');}
- if(i===3){const u=span(1.5,2.5,t);if(u<1){phHead('ellora',.54,.5,1.02+.015*t);tag('04','महाराष्ट्र');headline('कैलास मंदिर','एलोरा');}if(u>0){c.save();c.globalAlpha=u;plate();tag('04','एलोरा');headline('एक बेसाल्ट पहाड़ी');cutaway(Math.max(0,(t-1.5)*1.13),0);miniNote();caption('चट्टान में कटाई','ऊपर से नीचे की ओर');c.restore();}}
- if(i===4){tag('05','एकाश्म मंदिर');headline('बीच की चट्टान बची');cutaway(t,1);miniNote();caption('शिखर और मंडप','एक ही चट्टान में तराशे गए');}
- if(i===5){let k=span(4.8,5.55,t);if(k<1){phHead('wide',.5+.035*t/d,.52,1.005+t*.012);tag('06','कैलास मंदिर');headline('जहाँ अब आँगन है');caption('वहाँ कभी ठोस चट्टान थी।','');}if(k>0){c.save();c.globalAlpha=k;plate();pillPhoto('shore',0,0,720,638,.38,.49,1.07);pillPhoto('ellora',0,640,720,640,.48,.64,1.01);shade(0,160,'rgba(6,17,19,.72)','rgba(6,17,19,0)');txt('महाबलीपुरम',46,82,34);txt('जुड़ा हुआ पत्थर',45,581,46);txt('एलोरा',46,713,33);txt('हटी हुई चट्टान',45,1180,46);line([0,638],[720,638],gold,2);c.restore();}
- let cr=span(10.95,11.48,t);if(cr>0){c.save();c.globalAlpha=cr;plate();photo('pillar',0,0,W,754,.49,.43,1.025+.008*t);shade(450,306,'rgba(15,31,33,0)','#15282b');c.fillStyle='#15282b';c.fillRect(0,753,W,527);txt('कैलास मंदिर, एलोरा',45,780,44);txt('इतिहास एवं चित्र',47,846,26,gold);txt('UNESCO  /  ASI  /  Smarthistory',48,895,25,paper,500,'left',true);txt('Wikimedia Commons  ·  Cropped photographs',48,956,23,muted,400,'left',true);txt('Swarna1311  ·  Ankur22Oct  /  CC BY-SA 4.0',48,1003,23,paper,400,'left',true);txt('Vyacheslav Argenberg  /  CC BY 4.0',48,1046,23,paper,400,'left',true);txt('Sailko  /  CC BY 3.0',48,1089,23,paper,400,'left',true);c.restore();}}
+  if(i===0){
+   pillPhoto('shore',0,0,720,636,.44,.50,1.015+t*.012);pillPhoto('wide',0,638,720,642,.57,.50,1.06-t*.012);shade(0,220,'rgba(6,18,21,.88)','rgba(6,18,21,0)');
+   const k=span(.05,1.05,t),q=span(.8,2.0,t);line([38,636],[38+640*k,636],gold,3);line([360,88],[360,1192],'rgba(242,189,114,.35)',2,[8,10]);
+   pulse(178,364,46,t,gold);pulse(542,926,52,t,aqua);arrow([178,492],[178,414],span(.25,1.25,t),gold,6);arrow([542,784],[542,862],span(.75,1.75,t),aqua,6);
+   if(q>.1){ring(360,636,74,span(.8,1.25,t),paper);arrow([274,636],[334,636],span(.9,1.6,t),paper,4);arrow([446,636],[386,636],span(1.1,1.8,t),paper,4);}
+  }
+  if(i===1){
+   phHead('shore',.355+.022*t/d,.5,1.02+.12*t/d);const p=span(.2,2.1,t);spotlight(354,566,178,112,p);sweep(622,span(1.1,3.2,t),gold);
+   for(let j=0;j<4;j++){const y=488+j*96;line([126,y],[592,y-8],j===2?gold:'rgba(242,189,114,.58)',j===2?5:2,[12,10]);pulse(238+j*72,y,18,t+j*.23,j===2?gold:aqua);}
+   arrow([612,1018],[612,630],span(2.1,4.0,t),aqua,6);ring(612,630,34,span(2.4,3.4,t),aqua);
+  }
+  if(i===2){
+   model(t,true);const p=span(.2,2.8,t),q=span(2.4,4.2,t);ring(348,620,188,.45+.45*Math.sin(t*2.2),gold);arrow([560,1038],[520,316],p,gold,7);arrow([116,932],[246,792],q,aqua,5);pulse(350,338,28,t,gold);sweep(1000,span(3.6,5.2,t),aqua);
+  }
+  if(i===3){
+   const u=span(1.0,2.0,t);if(u<1){phHead('ellora',.54,.5,1.02+.015*t);}if(u>0){c.save();c.globalAlpha=u;plate();cutaway(Math.max(0,(t-1.0)*1.28),0);c.restore();}
+   const p=span(1.6,3.2,t),q=span(2.5,4.0,t);arrow([105,190],[178,520],p,aqua,7);arrow([615,190],[542,520],p,aqua,7);ring(360,526,122,q,gold);sweep(232,span(3.2,5.0,t),paper);
+  }
+  if(i===4){
+   cutaway(t,1);const p=span(.2,2.5,t),q=span(2.5,4.8,t),r=span(4.3,6.2,t);spotlight(360,744,188,122,p);ring(360,744,120,q,gold);arrow([120,1016],[276,846],p,aqua,6);arrow([600,1016],[446,846],q,aqua,6);pulse(286,858,24,t,aqua);pulse(434,858,24,t,gold);sweep(1014,r,muted);
+  }
+  if(i===5){
+   let k=span(3.2,4.25,t);if(k<1){phHead('wide',.5+.035*t/d,.52,1.005+t*.012);}if(k>0){c.save();c.globalAlpha=k;plate();pillPhoto('shore',0,0,720,638,.38,.49,1.07);pillPhoto('ellora',0,640,720,640,.48,.64,1.01);line([0,638],[720,638],gold,2);c.restore();}
+   const p=span(4.2,6.0,t),q=span(5.5,7.4,t),r=span(7.0,9.0,t);ring(180,322,68,p,gold);ring(540,958,72,q,aqua);arrow([180,448],[180,370],p,gold,6);arrow([540,832],[540,910],q,aqua,6);line([360,96],[360,1186],'rgba(242,189,114,.35)',2,[8,10]);sweep(636,r,paper);pulse(360,636,44,t,paper);
+   let cr=span(13.1,13.75,t);if(cr>0){c.save();c.globalAlpha=cr;plate();photo('pillar',0,0,W,754,.49,.43,1.025+.008*t);shade(450,306,'rgba(15,31,33,0)','#15282b');c.fillStyle='#15282b';c.fillRect(0,753,W,527);txt('कैलास मंदिर, एलोरा',45,780,40);txt('इतिहास एवं चित्र',47,842,24,gold);txt('UNESCO  /  ASI  /  Smarthistory',48,892,22,paper,500,'left',true);txt('Wikimedia Commons  ·  Cropped photographs',48,944,20,muted,400,'left',true);txt('Swarna1311  ·  Ankur22Oct  /  CC BY-SA 4.0',48,988,20,paper,400,'left',true);txt('Vyacheslav Argenberg  /  CC BY 4.0',48,1028,20,paper,400,'left',true);txt('Sailko  /  CC BY 3.0',48,1068,20,paper,400,'left',true);c.restore();}
+  }
  };
 },photos);
 for(let i=0;i<6;i++){const d=tim[i],sample=[2.2,3.7,6.8,6.7,6.4,3.5][i];

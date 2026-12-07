@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Script } from "../../data";
 import { ArtifactsTab } from "../artifacts/ArtifactsTab";
 import { ReviewAdjustTab } from "./ReviewAdjustTab";
+import { DirectorCuts } from "./DirectorCuts";
 export function EditingWorkspace({
   script,
   onUpdate,
@@ -9,7 +10,7 @@ export function EditingWorkspace({
   script: Script | null;
   onUpdate: (patch: Partial<Script>) => unknown;
 }) {
-  const [mode, setMode] = useState<"legacy" | "enhanced">(
+  const [mode, setMode] = useState<"legacy" | "enhanced" | "director">(
     script?.editingProjectId ? "enhanced" : "legacy",
   );
 
@@ -31,11 +32,9 @@ export function EditingWorkspace({
         >
           Enhanced revision & export
         </button>
-        <span className="ml-auto hidden px-2 text-[11px] font-medium text-faint sm:block">
-          {mode === "legacy" ? "Classic editor workflow" : "AI revision workflow"}
-        </span>
+        <button disabled={!script} className={mode === "director" ? "studio-btn-primary !py-2" : "studio-btn-ghost !py-2"} onClick={() => setMode("director")}>Director cuts</button>
       </div>
-      {mode === "legacy" ? (
+      {mode === "director" && script ? <DirectorCuts key={script.id} id={script.id}/> : mode === "legacy" ? (
         <ReviewAdjustTab script={script} onUpdate={onUpdate} />
       ) : (
         <ArtifactsTab

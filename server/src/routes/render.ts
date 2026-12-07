@@ -168,7 +168,7 @@ const startRender: import('express').RequestHandler = async (req, res) => {
   const finished = new Promise<void>(resolve => { finish = resolve; });
   const job = { controller, finished, status: 'running' as 'running' | 'done' | 'error', progress: 5, error: undefined as string | undefined };
   activeRenders.set(workspaceKey(scriptId), job);
-  const request = Object.fromEntries(['scriptId', 'imagePaths', 'audioPath', 'narration', 'duration', 'resolution', 'zoomFactor', 'transitionDuration', 'timelineConfig', 'sceneAnalysis', 'enableSubtitles', 'bgmTrack', 'bgmVolume', 'ttsVolume', 'colorGrade', 'enableVignette', 'enableSfx', 'editing', 'presenter'].filter(key => req.body[key] !== undefined).map(key => [key, req.body[key]]));
+  const request = Object.fromEntries(['scriptId', 'editorialDirector', 'imagePaths', 'audioPath', 'narration', 'duration', 'resolution', 'zoomFactor', 'transitionDuration', 'timelineConfig', 'sceneAnalysis', 'enableSubtitles', 'bgmTrack', 'bgmVolume', 'ttsVolume', 'colorGrade', 'enableVignette', 'enableSfx', 'editing', 'presenter'].filter(key => req.body[key] !== undefined).map(key => [key, req.body[key]]));
   let persistedRevision = renderRevision(scriptId), lastSaved = 0;
   const persist = (force = false, outputFilename?: string) => {
     if (!force && Date.now() - lastSaved < 1000) return;
@@ -276,10 +276,11 @@ const startRender: import('express').RequestHandler = async (req, res) => {
     const visualMode = currentScript?.autoPilotSettings?.graphics?.mode === 'images';
     const directedClean = visualMode && currentScript?.motionDirectorReport?.activeGraphicsCount === 0 && currentScript.motionDirectorReport.inputHash === motionDirectorInputHash(currentScript);
     const graphicsEnabled = currentScript?.autoPilotSettings?.graphics?.enabled !== false;
+    const desktopDirected = currentScript?.editorialDirector === 'antigravity' || req.body.editorialDirector === 'antigravity';
 
     // Orchestrate only when graphics are missing. Re-running when popups are empty would
     // resurrect the dark text cards the director wiped and re-roll already-directed graphics.
-    if (!currentScript?.editingProjectId && graphicsEnabled && !hasDynamicGraphics && !directedClean && effectiveEditing?.enabled !== false) {
+    if (!desktopDirected && !currentScript?.editingProjectId && graphicsEnabled && !hasDynamicGraphics && !directedClean && effectiveEditing?.enabled !== false) {
       try {
         const direction = {
           scriptId,

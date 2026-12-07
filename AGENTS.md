@@ -10,3 +10,17 @@ For a saved Long Video script, use the app's Long Video workspace and landscape 
 ## Directing a movie in Antigravity
 
 When asked to develop or produce a movie, open the channel's **Movies** tab and follow its Antigravity production instructions. Read docs/MOVIES-ANTIGRAVITY.md for the production and resume controls. Save creative decisions in the movie project during discussion. On the user's go-ahead, supervise native Google Flow performances, Flow Music, editing, scene reviews, and the verified local MP4. Resume from saved takes and jobs. Publishing requires a separate instruction.
+
+## Directing Shorts and Long Videos in Antigravity
+
+For topic-to-video requests, the selected desktop model writes and directs the episode. Use the studio's production tools and saved media providers. In Antigravity-directed runs, perform editorial work and supervision in this chat. Read docs/DIRECTOR-CUTS.md for the local controls. Resolve the channel, profile and episode first. Read saved preferences before making editorial decisions. For revisions, resume the existing episode and its selected cut.
+
+Use the script and recorded delivery to decide when a change in picture, a custom animation, or a sound will help the viewer understand the action. Favor the actual subject over persistent explanatory text. Compare alternative openings or difficult passages at playback speed, save the reason for the chosen edit, export the full cut, and inspect picture and sound. If the user asks to see options, present the two playable previews and leave the choice open.
+
+### Image-only pop-ups
+
+Antigravity directs these for both Shorts and Long Videos. At the rough cut, watch the shot and listen to the line. Identify what the audience needs to recognize, locate or compare. If the footage already answers the question, keep the shot clean. Otherwise choose the subject and treatment for that particular moment. A transparent cutout can identify a fish, a circular crop can magnify the anemone beneath it, and two square photographs can show a meaningful difference. Subjects, positions, timing and combinations are open editorial choices.
+
+Use the director client's `popup` command to generate a separate still with the profile's image provider, or reuse an approved image from the channel library. Inspect the subject and silhouette. Set its size and position against actual frames before, during and after the cue, taking account of movement, faces, captions and platform controls. Use the middle when it is genuinely available. Keep the picture legible at phone size. Anchor the entrance to the spoken phrase when measured timing is available. Use a pointer, other motion graphic or a quiet sound when it clarifies the relationship. Leave labels off unless identification needs a name.
+
+Follow the image pop-up recipe in docs/DIRECTOR-CUTS.md. Compare the passage with the clean cut, check that other graphics and audio survive, choose the better version, then inspect the full export. Resume with the saved asset and decision when revising timing or placement.

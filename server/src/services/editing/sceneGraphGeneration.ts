@@ -213,6 +213,9 @@ export async function generateSceneGraph(project: EditingProject, scene: ScenePl
     const graph=expand(design);
     const candidate=Artifact.parse({id:old?.id||`sg-${scene.id}`,sceneId:scene.id,enabled:old?.enabled??true,intent:beat.intent,narrativeRefs:scene.narrativeRefs,startFrame,endFrame,priority:5,nodes:[],assetRequestIds:[],sceneGraph:graph});
     feedback=await inspectGraphLayout(project,candidate,ctx.signal,true);
+    const textCount=graph.nodes.filter(n=>n.kind==='text'||n.kind==='metric').length;
+    if(textCount>1)feedback.push('Reduce typography to at most one short narration-literal label; let moving shapes, arrows, circles and paths carry the explanation.');
+    if(project.settings.soundDesign!=='off'&&graph.nodes.some(n=>n.tracks.length>0)&&graph.soundCues.length===0)feedback.push('Add one restrained supplied pop or whoosh cue at the main reveal or state change; leave decorative motion silent.');
     ctx.onGraphDraft?.(candidate.sceneGraph!, feedback);
     if(!feedback.length){
       const ids=graph.nodes.flatMap(n=>n.kind==='image'?[n.assetId]:[]).concat(graph.soundCues.map(c=>c.assetId));

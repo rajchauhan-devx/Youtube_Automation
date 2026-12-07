@@ -9,7 +9,7 @@ import type { MotionContext } from './motionProvider.js';
 import { EditingError } from './config.js';
 
 export async function isolateMotionAsset(bytes: Buffer) {
-  const image = sharp(bytes).ensureAlpha(), metadata = await image.metadata();
+  const image = sharp(bytes).toColourspace('srgb').ensureAlpha(), metadata = await image.metadata();
   const { data, info } = await image.raw().toBuffer({ resolveWithObject: true });
   const count = info.width * info.height;
   let clear = 0;

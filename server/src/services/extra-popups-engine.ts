@@ -18,6 +18,7 @@ import {
 import { store } from './store.js';
 import { chat, getGeminiApiKey } from './gemini.js';
 import { generatedDir, mediaUrl } from './workspace.js';
+import { containedFile } from './paths.js';
 import { generateCloudflareImage, isCloudflareConfigured } from './cloudflare-image.js';
 import { generateGoogleImage, isGoogleImageConfigured } from './google-image.js';
 import { generateImage, checkComfyStatus } from './comfyui.js';
@@ -950,7 +951,7 @@ export function saveUploadedPopupImage(scriptId: string, popupId: string, base64
   const outDir = path.join(generatedDir(), scriptId);
   fs.mkdirSync(outDir, { recursive: true });
   const fileName = `popup-upload-${popupId}-${Date.now()}.${ext}`;
-  fs.writeFileSync(path.join(outDir, fileName), buffer);
+  fs.writeFileSync(containedFile(generatedDir(),scriptId,fileName), buffer);
 
   target.imageUrl = mediaUrl(`generate/file/${scriptId}/${fileName}`);
   target.status = 'ready';

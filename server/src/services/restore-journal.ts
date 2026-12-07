@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { workspaceDir } from './workspace.js';
-const directories = new Set(['generated', 'output', 'editing', 'editing-assets', 'voices', '.store-recovery', '.render-jobs', '.upload-jobs']);
+const directories = new Set(['generated', 'output', 'editing', 'editing-assets', 'director', 'voices', '.store-recovery', '.render-jobs', '.upload-jobs']);
 export const backupEntryAllowed = (name: string) => directories.has(name) || /^[a-zA-Z0-9_-]+\.json$/.test(name) && !/token|secret|credential|client|api.?key|cloudflare/i.test(name) && name !== 'accounts.json';
 const Transaction = z.object({ rollback: z.string().regex(/^\.before-restore-[a-f0-9-]{36}$/), staging: z.string().regex(/^\.restoring-[a-f0-9-]{36}$/), entries: z.array(z.object({ name: z.string().refine(backupEntryAllowed), hadLive: z.boolean() })) });
 export function recoverPendingRestore() {

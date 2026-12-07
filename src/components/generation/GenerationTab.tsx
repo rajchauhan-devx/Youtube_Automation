@@ -27,6 +27,7 @@ import { type Script, type GeneratedImage, type GeneratedAudio, getChannelLoraPr
 import { ErrorBoundary } from '../ErrorBoundary';
 import { MixedMediaContent } from './MixedMediaContent';
 import { ExtraPopupsContent } from './ExtraPopupsContent';
+import { DirectorCuts } from '../editor/DirectorCuts';
 import { GenerationDisclosure } from './GenerationDisclosure';
 import { CloudflareImagePanel, type ImageProviderMode } from './CloudflareImagePanel';
 import { rememberVoice, preferredVoice } from '../../services/voiceLibrary';
@@ -53,6 +54,7 @@ export function GenerationTab({
   onVisualEdit?: () => void;
 }) {
   const [generationSubTab, setGenerationSubTab] = useState<'images' | 'videos' | 'audio' | 'popups'>('images');
+  const [imagePopups,setImagePopups]=useState(false);
   const { profile, account } = useWorkspaceApi();
   const mixedScenes = profile === 'mixed' || profile === 'shorts' || Boolean(script?.scenePlan?.scenes?.some(scene => scene.mediaType === 'video'));
   const showVideoTab = profile === 'long' && (!mixedScenes || generationSubTab === 'videos');
@@ -96,7 +98,13 @@ export function GenerationTab({
         ) : generationSubTab === 'audio' ? (
           <AudioGenerationContent script={script} onUpdate={onUpdate} />
         ) : (
-          <ExtraPopupsContent script={script} onUpdate={onUpdate} />
+          <div className="min-h-0 overflow-y-auto">
+            <div className="flex gap-2 p-3">
+              <button className={imagePopups?'studio-btn-ghost':'studio-btn-primary'} onClick={()=>setImagePopups(false)}>Styled pop-ups</button>
+              <button disabled={!script} className={imagePopups?'studio-btn-primary':'studio-btn-ghost'} onClick={()=>setImagePopups(true)}>Image-only pop-ups</button>
+            </div>
+            {imagePopups&&script?<DirectorCuts key={script.id} id={script.id} imagePopups/>:<ExtraPopupsContent script={script} onUpdate={onUpdate}/>}
+          </div>
         )}
         </div>
       </div>

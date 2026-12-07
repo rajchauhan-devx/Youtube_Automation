@@ -74,8 +74,8 @@ async function run() {
     episodeSettings.youtube.enabled = false;
     if (brief.voice) episodeSettings.voice = { ...episodeSettings.voice, ...brief.voice };
     doc = await api('/scripts', { id, name: plan.title, duration: brief.duration, status: 'draft', locked: false,
-      episodeFingerprint: fingerprint, prompts: template.prompts, model: template.model, autoPilotSettings: episodeSettings,
-      videoImportsEnabled: template.videoImportsEnabled, enableSubtitles: true, scenePlan: plan, topicName: plan.title,
+      episodeFingerprint: fingerprint, editorialDirector:'antigravity', prompts: template.prompts, model: template.model, autoPilotSettings: episodeSettings,
+      videoImportsEnabled: template.videoImportsEnabled, enableSubtitles: brief.enableSubtitles ?? template.enableSubtitles ?? true, scenePlan: plan, topicName: plan.title,
       narration: brief.narration, extractedScript: brief.narration, conversational: voiceMode === 'dialogue',
       imagePrompts: plan.scenes.map(s => s.imagePrompt), generatedImages: [], generatedAudio: [], pipeline: [] });
   }
@@ -216,10 +216,12 @@ async function run() {
   const receipt=path.join(directory,'export.json');
   const wordFile = path.join(dir,audio.filename+'.words.json');
   const wordsHash = fs.existsSync(wordFile) ? digest(fs.readFileSync(wordFile)) : null;
-  const revision=digest(JSON.stringify([hashes,audio.filename,wordsHash,settings.editing,plan]));
+  const revisionFields=[hashes,audio.filename,wordsHash,settings.editing,plan];
+  if(doc.editorialDirector==='antigravity')revisionFields.push(doc.enableSubtitles,doc.editorialDirector);
+  const revision=digest(JSON.stringify(revisionFields));
   if(stage==='render' && !(fs.existsSync(receipt) && readJson(receipt).revision===revision && fs.existsSync(readJson(receipt).file))) {
-    if(job.status!=='running') await api('/render/start',{scriptId:id,imagePaths:files,audioPath:audio.filename,duration,narration:brief.narration,
-      resolution:{width:1080,height:1920},enableSubtitles:true,editing:{...settings.editing.settings,voicePolish:false,framing:'cover',transitions:'cut',captionWords:4},presenter:{enabled:false},transitionDuration:0,ttsVolume:settings.audio?.voiceVolume ?? 1,bgmTrack:brief.musicTrack || (settings.audio?.music==='auto' ? 'none' : settings.audio?.music),bgmVolume:brief.musicVolume ?? settings.audio?.musicVolume ?? 0.08});
+    if(job.status!=='running') await api('/render/start',{scriptId:id,editorialDirector:'antigravity',imagePaths:files,audioPath:audio.filename,duration,narration:brief.narration,
+      resolution:{width:1080,height:1920},enableSubtitles:doc.enableSubtitles ?? true,editing:{...settings.editing.settings,voicePolish:false,framing:'cover',transitions:'cut',captionWords:4},presenter:{enabled:false},transitionDuration:0,ttsVolume:settings.audio?.voiceVolume ?? 1,bgmTrack:brief.musicTrack || (settings.audio?.music==='auto' ? 'none' : settings.audio?.music),bgmVolume:brief.musicVolume ?? settings.audio?.musicVolume ?? 0.08});
     job=await poll(route);
     const file=path.join(outputDir(),id,filename(job.videos[0].filename));
     atomicJson(receipt,{revision,file,duration,sourceHashes:hashes,scenes:audio.sync.scenes});

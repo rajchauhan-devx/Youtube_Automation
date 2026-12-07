@@ -799,7 +799,7 @@ export interface GenerateOptions {
   signal?: AbortSignal;
   preset?: QualityPreset;
   modelName?: string;
-  filePrefix?: 'image' | 'ref-frame';
+  filePrefix?: 'image' | 'ref-frame' | 'popup';
   force2dStylized?: boolean;
   aspectRatio?: '1:1' | '16:9' | '9:16';
 }

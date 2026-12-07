@@ -36,7 +36,9 @@ Run node scripts/produce-short.mjs STAGE BRIEF in sequence.
 
 If a provider runs out of motion credits and a mixed-media edit is appropriate, use `node scripts/recut-short.mjs ORIGINAL_BRIEF NEW_RUN_ID`. This keeps the original draft and completed narration, and creates a separate cut using each shot's actual generated media type. Use the printed brief for the remaining stages. Report the number of genuine clips and stills in that cut.
 
-When local recognition writes Hindi in a different script or returns a doubtful passage, treat those timestamps as unverified. If the app has its Gemini media reviewer configured, run `node --env-file-if-exists=.env --env-file-if-exists=server/.env scripts/produce-short.mjs listen BRIEF`. This gives the reviewer the exported audio without the expected words. Compare its independent transcript with the actual script and retain both reports.
+When local recognition writes Hindi in a different script or returns a doubtful passage, treat those timestamps as unverified. In an Antigravity-directed run, inspect the take with the selected desktop model and available local playback or transcription tools. Identify any passage you could not verify. In a run where the user selected an external Gemini media review, use `node --env-file-if-exists=.env --env-file-if-exists=server/.env scripts/produce-short.mjs listen BRIEF` and compare the independent transcript with the script.
+
+For editorial alternatives, phrase-timed graphics, sound changes, and feedback on a saved cut, follow docs/DIRECTOR-CUTS.md. After preparing the synchronized rough or final picture, use the director client to render alternatives, choose, and export. Review that specific director export. Use the regular production stages again when a correction requires new narration or source media.
 
 The app's secured user session handles provider credentials. The editorial model needs no remote Hydrogen API.
 

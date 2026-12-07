@@ -70,6 +70,21 @@ function isValidCapturedAudioBuffer(buf: Buffer): boolean {
   return true;
 }
 
+function extractClipUuid(value: string): string | null {
+  const match = value.match(/(?:\/clips\/|\/song\/)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+  return match ? match[1].toLowerCase() : null;
+}
+
+async function writeValidatedAudioBuffer(buf: Buffer, outputFile: string): Promise<boolean> {
+  if (!isValidCapturedAudioBuffer(buf)) return false;
+  fs.writeFileSync(outputFile, buf);
+  if ((await probeAudioDuration(outputFile)) > 1) {
+    return true;
+  }
+  try { fs.unlinkSync(outputFile); } catch {}
+  return false;
+}
+
 /**
  * Live Google Flow Music generator powered by Playwright, with automatic
  * local ACE-Step 1.5 singing-song engine and clean procedural fallback.
@@ -123,6 +138,51 @@ export async function startFlowMusicGeneration(
         });
 
         const page = context.pages()[0] || (await context.newPage());
+
+        const preExistingUrls = new Set<string>();
+        const preExistingClipIds = new Set<string>(KNOWN_DEMO_CLIP_IDS.map((id) => id.toLowerCase()));
+        let armedAfterSubmit = false;
+        let preExistingDownloadCount = 0;
+
+        const isNewGeneratedAudioUrl = (url: string): boolean => {
+          if (!url || preExistingUrls.has(url)) return false;
+          const clipId = extractClipUuid(url);
+          if (clipId && preExistingClipIds.has(clipId)) return false;
+          return true;
+        };
+
+        // Attach audio network capture before navigation so pre-existing sticky-player audio
+        // streams fetched on load are recorded cleanly and never misidentified as new output.
+        page.on('response', async (response: any) => {
+          const url = response.url();
+          const ct = response.headers()['content-type'] || '';
+          const looksLikeAudio = ct.includes('audio') || url.includes('.mp3') || url.includes('.m4a') || url.includes('.wav') || url.includes('clips/');
+          if (!looksLikeAudio) return;
+
+          if (!armedAfterSubmit) {
+            preExistingUrls.add(url);
+            const existingId = extractClipUuid(url);
+            if (existingId) preExistingClipIds.add(existingId);
+            return;
+          }
+
+          if (generatedWithPlaywright || !isNewGeneratedAudioUrl(url)) return;
+
+          try {
+            let buffer: Buffer | null = null;
+            if (response.status() === 200) {
+              buffer = await response.body();
+            } else if (response.status() === 206) {
+              const fullRes = await context.request.get(url, { timeout: 20000 }).catch(() => null);
+              if (fullRes?.ok()) {
+                buffer = await fullRes.body();
+              }
+            }
+            if (buffer && (await writeValidatedAudioBuffer(buffer, outputFile))) {
+              generatedWithPlaywright = true;
+            }
+          } catch {}
+        });
 
         job.stage = 'Navigating to Google Flow Music studio (https://www.flowmusic.app/)';
         job.progress = 25;
@@ -183,27 +243,41 @@ export async function startFlowMusicGeneration(
           }
         }
 
+        // Record any song IDs already visible (sidebar, sticky bar, prior session) before resetting
+        const snapshotDomAudioState = async () => {
+          const domSnapshot = await page
+            .evaluate(() => ({
+              audios: Array.from(document.querySelectorAll('audio'))
+                .map((a) => a.getAttribute('src') || a.currentSrc || '')
+                .filter(Boolean),
+              songHrefs: Array.from(document.querySelectorAll('a[href*="/song/"]'))
+                .map((a) => a.getAttribute('href') || '')
+                .filter(Boolean),
+              dlCount: document.querySelectorAll('button[aria-label*="download" i], a[download]').length,
+            }))
+            .catch(() => ({ audios: [], songHrefs: [], dlCount: 0 }));
+
+          for (const u of domSnapshot.audios) {
+            preExistingUrls.add(u);
+            const id = extractClipUuid(u);
+            if (id) preExistingClipIds.add(id);
+          }
+          for (const href of domSnapshot.songHrefs) {
+            const id = extractClipUuid(href);
+            if (id) preExistingClipIds.add(id);
+          }
+          preExistingDownloadCount = Math.max(preExistingDownloadCount, domSnapshot.dlCount);
+        };
+
+        await snapshotDomAudioState();
+
         // Start a fresh session if "New session" is available so old songs are not re-captured
-        const newSessionBtn = page.locator('button:has-text("New session"), a:has-text("New session")').first();
+        const newSessionBtn = page.locator('a:has-text("New session"), button:has-text("New session")').first();
         if (await newSessionBtn.count() && (await newSessionBtn.isVisible().catch(() => false))) {
           await newSessionBtn.click({ force: true }).catch(() => {});
           await page.waitForTimeout(1500);
+          await snapshotDomAudioState();
         }
-
-        // Snapshot all pre-existing audio URLs BEFORE submitting the prompt
-        const preExistingUrls = new Set<string>(
-          await page.evaluate(() =>
-            Array.from(document.querySelectorAll('audio'))
-              .map((a) => a.getAttribute('src') || a.currentSrc || '')
-              .filter(Boolean)
-          ).catch(() => [])
-        );
-
-        const isNewGeneratedAudioUrl = (url: string): boolean => {
-          if (!url || preExistingUrls.has(url)) return false;
-          if (KNOWN_DEMO_CLIP_IDS.some((id) => url.includes(id))) return false;
-          return true;
-        };
 
         job.stage = 'Entering prompt & lyrics into Google Flow Music composer';
         job.progress = 40;
@@ -216,9 +290,15 @@ export async function startFlowMusicGeneration(
         const isHindi = songLang === 'hi';
         const isInstrumental = songLang === 'instrumental' || settings.lyricsMode === 'instrumental';
 
+        const positiveStyleText = `${settings.prompt || ''} ${settings.mood || ''} ${settings.title || ''}`
+          .replace(/\b(?:no|not|without|zero)\s+(?:rap|hip[- ]?hop|trap|drill|spoken[- ]?word|beats?)\b/gi, '');
+        const isRapTrack = /\b(rap|hip[- ]?hop|trap|drill|spoken[- ]?word)\b/i.test(positiveStyleText);
+
         const promptParts: string[] = [];
         if (isInstrumental) {
           promptParts.push('[Track: Instrumental only, no sung or spoken vocals]');
+        } else if (isHindi && isRapTrack) {
+          promptParts.push('[Language: Pure Hindi spoken rap delivery only, sharp authentic pronunciation, strictly NO singing or vocal melodies]');
         } else if (isHindi) {
           promptParts.push('[Language: Hindi singing vocals, authentic Indian vocal melodies and pronunciation]');
         }
@@ -240,37 +320,8 @@ export async function startFlowMusicGeneration(
         await page.waitForTimeout(1000);
         if ((job.state as string) === 'cancelled') return;
 
-        // Arm network audio capture ONLY right before submitting the new prompt
-        let armedAfterSubmit = false;
-        page.on('response', async (response: any) => {
-          if (!armedAfterSubmit || generatedWithPlaywright) return;
-          const url = response.url();
-          if (!isNewGeneratedAudioUrl(url)) return;
-          const ct = response.headers()['content-type'] || '';
-          const looksLikeAudio = ct.includes('audio') || url.includes('.mp3') || url.includes('.m4a') || url.includes('.wav') || url.includes('clips/');
-          if (!looksLikeAudio) return;
-
-          try {
-            let buffer: Buffer | null = null;
-            if (response.status() === 200) {
-              buffer = await response.body();
-            } else if (response.status() === 206) {
-              // Range chunk; fetch complete file via Playwright request context
-              const fullRes = await context.request.get(url, { timeout: 20000 }).catch(() => null);
-              if (fullRes?.ok()) {
-                buffer = await fullRes.body();
-              }
-            }
-            if (buffer && isValidCapturedAudioBuffer(buffer)) {
-              fs.writeFileSync(outputFile, buffer);
-              if ((await probeAudioDuration(outputFile)) > 1) {
-                generatedWithPlaywright = true;
-              } else {
-                try { fs.unlinkSync(outputFile); } catch {}
-              }
-            }
-          } catch {}
-        });
+        // Snapshot DOM right before submit so nothing present prior to Send can be treated as new
+        await snapshotDomAudioState();
 
         // Submit prompt
         job.stage = 'Submitting prompt to Google Flow Music Lyria AI engine';
@@ -289,14 +340,40 @@ export async function startFlowMusicGeneration(
         job.progress = 65;
         job.updatedAt = new Date().toISOString();
 
-        // Monitor for newly generated track up to 90 seconds
-        for (let attempt = 0; attempt < 18; attempt++) {
+        // Monitor for newly generated track up to 240 seconds (full 3m Flow Music renders can exceed 2m)
+        let autoConfirmed = false;
+        for (let attempt = 0; attempt < 48; attempt++) {
           if ((job.state as string) === 'cancelled') return;
           await page.waitForTimeout(5000);
           if ((job.state as string) === 'cancelled') return;
 
           if (generatedWithPlaywright && fs.existsSync(outputFile)) {
             break;
+          }
+
+          // If Producer asks clarifying questions instead of generating, auto-confirm once
+          if (!autoConfirmed && attempt >= 2) {
+            const composerReady = await composer.isVisible().catch(() => false);
+            const composerVal = composerReady ? await composer.inputValue().catch(() => '') : 'busy';
+            const bodyTail = await page.evaluate(() => document.body.innerText.slice(-1600)).catch(() => '');
+            if (
+              composerReady &&
+              !composerVal.trim() &&
+              /Before we lock this in|Do you prefer|Does this .* work for you|let me know.*prefer/i.test(bodyTail)
+            ) {
+              autoConfirmed = true;
+              await composer.click({ force: true }).catch(() => {});
+              await composer
+                .fill('Yes — generate the complete audio track right now with that dark 140 BPM beat and single intense male Hindi rap voice using the exact lyrics provided.')
+                .catch(() => {});
+              await page.waitForTimeout(500);
+              if (await sendBtn.count() && (await sendBtn.isEnabled().catch(() => false))) {
+                await sendBtn.click({ force: true }).catch(() => {});
+              } else {
+                await composer.press('Enter').catch(() => {});
+              }
+              continue;
+            }
           }
 
           // Check if a sign-in modal popped up after pressing Send
@@ -309,6 +386,41 @@ export async function startFlowMusicGeneration(
             saveFlowMusicAccount({ account: '', status: 'auth_required' });
             throw new Error('Google Flow Music requested sign-in after prompt submission');
           }
+
+          // Check for brand-new /song/<uuid> card rendered by Flow Music
+          const songHrefs = await page
+            .evaluate(() =>
+              Array.from(document.querySelectorAll('a[href*="/song/"]'))
+                .map((a) => a.getAttribute('href') || '')
+                .filter(Boolean)
+            )
+            .catch(() => []);
+          for (const href of songHrefs) {
+            const newId = extractClipUuid(href);
+            if (!newId || preExistingClipIds.has(newId)) continue;
+
+            const directClipUrl = `https://storage.googleapis.com/producer-app-public/clips/${newId}.m4a`;
+            const directRes = await context.request.get(directClipUrl, { timeout: 20000 }).catch(() => null);
+            if (directRes?.ok()) {
+              const buf = await directRes.body().catch(() => null);
+              if (buf && (await writeValidatedAudioBuffer(buf, outputFile))) {
+                generatedWithPlaywright = true;
+                break;
+              }
+            }
+
+            // Trigger playback on the new song card so the network response listener captures it
+            const songPlayBtn = page
+              .locator(`a[href*="${newId}"]`)
+              .locator('xpath=ancestor::*[self::div or self::li][1]//button[starts-with(@aria-label,"Play")]')
+              .first();
+            if (await songPlayBtn.count()) {
+              await songPlayBtn.click({ force: true }).catch(() => {});
+              await page.waitForTimeout(2500);
+              if (generatedWithPlaywright && fs.existsSync(outputFile)) break;
+            }
+          }
+          if (generatedWithPlaywright) break;
 
           // Check for brand-new <audio> elements
           const audioTags = page.locator('audio');
@@ -324,14 +436,9 @@ export async function startFlowMusicGeneration(
                     return Array.from(new Uint8Array(b));
                   }, src);
                   const buf = Buffer.from(audioData);
-                  if (isValidCapturedAudioBuffer(buf)) {
-                    fs.writeFileSync(outputFile, buf);
-                    if ((await probeAudioDuration(outputFile)) > 1) {
-                      generatedWithPlaywright = true;
-                      break;
-                    } else {
-                      try { fs.unlinkSync(outputFile); } catch {}
-                    }
+                  if (await writeValidatedAudioBuffer(buf, outputFile)) {
+                    generatedWithPlaywright = true;
+                    break;
                   }
                 } catch {}
               }
@@ -339,19 +446,23 @@ export async function startFlowMusicGeneration(
             if (generatedWithPlaywright) break;
           }
 
-          // Check for download button
-          const dlBtn = page.locator('button[aria-label*="download" i], a[download]').first();
-          if (await dlBtn.count() && (await dlBtn.isVisible().catch(() => false))) {
-            const dlPromise = page.waitForEvent('download', { timeout: 15000 }).catch(() => null);
-            await dlBtn.click({ force: true }).catch(() => {});
-            const dl = await dlPromise;
-            if (dl) {
-              await dl.saveAs(outputFile);
-              if ((await probeAudioDuration(outputFile)) > 1) {
-                generatedWithPlaywright = true;
-                break;
-              } else {
-                try { fs.unlinkSync(outputFile); } catch {}
+          // Only click a download button that appeared after submission
+          const dlBtns = page.locator('button[aria-label*="download" i], a[download]');
+          const dlCount = await dlBtns.count();
+          if (dlCount > preExistingDownloadCount) {
+            const newDlBtn = dlBtns.last();
+            if (await newDlBtn.isVisible().catch(() => false)) {
+              const dlPromise = page.waitForEvent('download', { timeout: 15000 }).catch(() => null);
+              await newDlBtn.click({ force: true }).catch(() => {});
+              const dl = await dlPromise;
+              if (dl) {
+                await dl.saveAs(outputFile);
+                if ((await probeAudioDuration(outputFile)) > 1) {
+                  generatedWithPlaywright = true;
+                  break;
+                } else {
+                  try { fs.unlinkSync(outputFile); } catch {}
+                }
               }
             }
           }
