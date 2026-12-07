@@ -1,0 +1,120 @@
+{
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
+  "shots": [
+    {
+      "id": "log-beam",
+      "scene": "scenes/log-beam.blend",
+      "frames": 210,
+      "overlays": [
+        {
+          "startFrame": 0,
+          "file": "captions/log-beam-1.png"
+        },
+        {
+          "startFrame": 110,
+          "file": "captions/log-beam-2.png"
+        }
+      ]
+    },
+    {
+      "id": "stone-arch",
+      "scene": "scenes/stone-arch.blend",
+      "frames": 210,
+      "overlays": [
+        {
+          "startFrame": 0,
+          "file": "captions/stone-arch-1.png"
+        },
+        {
+          "startFrame": 96,
+          "file": "captions/stone-arch-2.png"
+        }
+      ]
+    },
+    {
+      "id": "railway-truss",
+      "scene": "scenes/railway-truss.blend",
+      "frames": 210,
+      "overlays": [
+        {
+          "startFrame": 0,
+          "file": "captions/railway-truss-1.png"
+        },
+        {
+          "startFrame": 102,
+          "file": "captions/railway-truss-2.png"
+        }
+      ]
+    },
+    {
+      "id": "balanced-cantilever",
+      "scene": "scenes/balanced-cantilever.blend",
+      "frames": 210,
+      "overlays": [
+        {
+          "startFrame": 0,
+          "file": "captions/balanced-cantilever-1.png"
+        },
+        {
+          "startFrame": 108,
+          "file": "captions/balanced-cantilever-2.png"
+        }
+      ]
+    },
+    {
+      "id": "suspension",
+      "scene": "scenes/suspension.blend",
+      "frames": 210,
+      "overlays": [
+        {
+          "startFrame": 0,
+          "file": "captions/suspension-1.png"
+        },
+        {
+          "startFrame": 101,
+          "file": "captions/suspension-2.png"
+        }
+      ]
+    },
+    {
+      "id": "cable-stayed",
+      "scene": "scenes/cable-stayed.blend",
+      "frames": 210,
+      "overlays": [
+        {
+          "startFrame": 0,
+          "file": "captions/cable-stayed-1.png"
+        },
+        {
+          "startFrame": 89,
+          "file": "captions/cable-stayed-2.png"
+        },
+        {
+          "startFrame": 140,
+          "file": "captions/cable-stayed-3.png"
+        }
+      ]
+    },
+    {
+      "id": "precast-beam",
+      "scene": "scenes/precast-beam.blend",
+      "frames": 210,
+      "overlays": [
+        {
+          "startFrame": 0,
+          "file": "captions/precast-beam-1.png"
+        },
+        {
+          "startFrame": 92,
+          "file": "captions/precast-beam-2.png"
+        },
+        {
+          "startFrame": 140,
+          "file": "captions/precast-beam-3.png"
+        }
+      ]
+    }
+  ]
+}

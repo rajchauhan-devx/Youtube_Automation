@@ -1,0 +1,9 @@
+# How Bridges Grew
+
+Seven scenes, 49 seconds, 30 fps. The original cut and its sunlit revision used the same shot sequence. The project here contains the revised scenes. Each Blender file references a single shared media directory; the caption art travels as PNGs.
+
+**Lighting, 00:19.8.** The original truss and water had similar brightness, and caption shading darkened much of the river. After relighting, the orange-painted members and dark train read against the blue-green water. The wide shot still shows repeated tree silhouettes. [Matched frames](review/lighting.jpg)
+
+**Motion, 00:09.6–00:13.0.** The camera cuts in while the keystone descends, then pulls back to show the centering coming away. Use the stone-arch preview to review the timing through both cuts. This is an illustrative reconstruction of the sequence.
+
+**Art sources.** The river valley uses Poly Haven's Pizzo Pernice HDRI, Leafy Grass, Forest Ground 04, Sandstone Blocks 05, Rock Boulder Dry, Bark Brown 02, Dead Tree Trunk and a foliage image rendered from Tree Small 02. The H.264 export contains no audio. [Poly Haven asset license](https://polyhaven.com/license)

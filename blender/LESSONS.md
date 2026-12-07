@@ -1,0 +1,13 @@
+# Blender animation review ledger
+
+Read this before storyboarding. After reviewing an export, add the episode, shot and evidence here when another video could benefit. Keep observations separate from proposed experiments.
+
+| Finding | Evidence | What to do on the next relevant shot |
+| --- | --- | --- |
+| The red truss and train separated more clearly from the river after the lighting and material pass. | [Railway truss at 00:19.8, same frame before and after](episodes/how-bridges-grew/review/lighting.jpg) | Compare one close shot and one wide shot under the proposed lighting. Check painted steel, stone and water independently, with captions visible. |
+| The stone arch is easiest to follow when the close-up holds through keystone placement and the following angle shows the supports clearing. | [Bridge episode review](episodes/how-bridges-grew/review.md), stone-arch | For a new mechanism, put its decisive contact point in frame and hold long enough to see what moves next. Review at normal speed. |
+
+## Open experiments
+
+- **Outdoor wide shots.** Repeated tree silhouettes gave the bridge valley a miniature look. On the next landscape, compare the same camera move with several different foreground tree forms and uneven grouping. Keep a matched clip before adopting the setup.
+- **Character motion.** The user reported zombie-like walking and awkward hands in an earlier runner draft. On the next human shot compare a reference or retargeted walk against the blocked take over two strides. Check planted feet for sliding, pelvis travel over the supporting leg, opposing arms and finger poses. A passing human-motion take is still needed.

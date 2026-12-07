@@ -1,6 +1,8 @@
 # 🚀 Google Flow & TubeFlow Setup Guide for New PCs
 > **Note for AI Coding Assistants & Developers:** This document contains exact instructions to get TubeFlow and its automated Google Flow video generation running on any new or secondary PC.
 
+For Blender video production on another computer, use the [standalone setup and render check](docs/BLENDER-VIDEOS.md#another-computer).
+
 ---
 
 ## 1. Overview & Architecture

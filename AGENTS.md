@@ -10,3 +10,7 @@ For a saved Long Video script, use the app's Long Video workspace and landscape 
 ## Directing a movie in Antigravity
 
 When asked to develop or produce a movie, open the channel's **Movies** tab and follow its Antigravity production instructions. Read docs/MOVIES-ANTIGRAVITY.md for the production and resume controls. Save creative decisions in the movie project during discussion. On the user's go-ahead, supervise native Google Flow performances, Flow Music, editing, scene reviews, and the verified local MP4. Resume from saved takes and jobs. Publishing requires a separate instruction.
+
+## Directing a Blender video
+
+For an explicit Blender video request, including realistic animated explainers for Curious Cutaways, follow [the Blender production guide](docs/BLENDER-VIDEOS.md) and read [the animation review ledger](blender/LESSONS.md) before planning shots. Use Blender for the visuals. Default to a silent local draft for a Blender-only request. A saved studio episode still uses its profile, timeline and export. Choose the mechanism, block and review motion at playback speed, repair weak shots, and verify the exported movie. Record what the review established and which improvement the next episode should test.
