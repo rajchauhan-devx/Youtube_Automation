@@ -1,0 +1,8 @@
+{
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
+  "shots": [
+    {"id": "cobra-strike-and-portrait", "scene": "Cobra-study.blend", "frames": 142}
+  ]
+}

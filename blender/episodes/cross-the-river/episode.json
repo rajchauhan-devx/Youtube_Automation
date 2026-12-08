@@ -1,0 +1,47 @@
+{
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
+  "shots": [
+    {
+      "id": "river",
+      "scene": "scenes/river.blend",
+      "frames": 90
+    },
+    {
+      "id": "place",
+      "scene": "scenes/place.blend",
+      "frames": 101
+    },
+    {
+      "id": "walk",
+      "scene": "scenes/walk.blend",
+      "frames": 92
+    },
+    {
+      "id": "snap",
+      "scene": "scenes/snap.blend",
+      "frames": 232
+    },
+    {
+      "id": "build",
+      "scene": "scenes/build.blend",
+      "frames": 101
+    },
+    {
+      "id": "lock",
+      "scene": "scenes/lock.blend",
+      "frames": 102
+    },
+    {
+      "id": "thrust",
+      "scene": "scenes/thrust.blend",
+      "frames": 189
+    },
+    {
+      "id": "cross",
+      "scene": "scenes/cross.blend",
+      "frames": 150
+    }
+  ]
+}

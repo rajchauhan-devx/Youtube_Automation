@@ -1,0 +1,35 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Phrase,Arial,80,&H00FFFFFF,&H00FFFFFF,&H00141413,&H70121110,-1,0,0,0,100,100,0,0,1,4,2,2,46,46,350,1
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:00.76,Phrase,,0,0,0,,A fang snaps
+Dialogue: 0,0:00:00.76,0:00:01.27,Phrase,,0,0,0,,against a
+Dialogue: 0,0:00:01.27,0:00:02.00,Phrase,,0,0,0,,hard shell.
+Dialogue: 0,0:00:02.00,0:00:03.05,Phrase,,0,0,0,,The broken base
+Dialogue: 0,0:00:03.05,0:00:03.94,Phrase,,0,0,0,,is gradually
+Dialogue: 0,0:00:03.94,0:00:04.40,Phrase,,0,0,0,,lost.
+Dialogue: 0,0:00:04.40,0:00:05.52,Phrase,,0,0,0,,Beside it,
+Dialogue: 0,0:00:05.52,0:00:06.28,Phrase,,0,0,0,,a replacement
+Dialogue: 0,0:00:06.28,0:00:07.30,Phrase,,0,0,0,,takes its place.
+Dialogue: 0,0:00:07.30,0:00:08.11,Phrase,,0,0,0,,Trace the
+Dialogue: 0,0:00:08.11,0:00:09.04,Phrase,,0,0,0,,venom duct
+Dialogue: 0,0:00:09.04,0:00:09.96,Phrase,,0,0,0,,back through
+Dialogue: 0,0:00:09.96,0:00:11.15,Phrase,,0,0,0,,the upper jaw.
+Dialogue: 0,0:00:11.15,0:00:12.79,Phrase,,0,0,0,,It branches
+Dialogue: 0,0:00:12.79,0:00:14.70,Phrase,,0,0,0,,near the fangs.
+Dialogue: 0,0:00:14.70,0:00:15.89,Phrase,,0,0,0,,The replacement
+Dialogue: 0,0:00:15.89,0:00:16.89,Phrase,,0,0,0,,now has its own
+Dialogue: 0,0:00:16.89,0:00:18.45,Phrase,,0,0,0,,supply of venom.
+Dialogue: 0,0:00:18.45,0:00:19.42,Phrase,,0,0,0,,Behind it,
+Dialogue: 0,0:00:19.42,0:00:20.46,Phrase,,0,0,0,,another little fang
+Dialogue: 0,0:00:20.46,0:00:21.70,Phrase,,0,0,0,,is already developing.
+Dialogue: 0,0:00:21.70,0:00:22.99,Phrase,,0,0,0,,And the snake
+Dialogue: 0,0:00:22.99,0:00:23.85,Phrase,,0,0,0,,has a working
+Dialogue: 0,0:00:23.85,0:00:24.60,Phrase,,0,0,0,,fang again.
